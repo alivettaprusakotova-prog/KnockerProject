@@ -27,3 +27,6 @@ config/
 # Built jars
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+
+# CI build log written into the branch on failed builds
+build.log
