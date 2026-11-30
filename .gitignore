@@ -27,6 +27,8 @@ config/
 # Built jars
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+# Ready-to-download release builds stay in git on purpose
+!releases/*.jar
 
 # CI build log written into the branch on failed builds
 build.log
