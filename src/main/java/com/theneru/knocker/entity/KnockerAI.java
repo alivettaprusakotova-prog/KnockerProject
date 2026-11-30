@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.class_1657;
@@ -58,41 +59,84 @@ public class KnockerAI {
    }
 
    private static boolean localOllama() {
-      String u = KnockerConfig.apiUrl;
-      return u.contains("127.0.0.1:11434") || u.contains("localhost:11434");
+      return KnockerConfig.isLocalEndpoint();
    }
 
+   /**
+    * Локальная Ollama понимает и нативный /api/chat, и OpenAI-совместимый
+    * /v1/chat/completions. Пробуем нативный, а если он не ответил — второй путь,
+    * чтобы мод не сваливался в «скриптовый» режим из-за одной неудачной попытки.
+    */
    private static CompletableFuture<String> chat(JsonArray messages, int maxTokens, double temperature, int timeoutSec) {
+      if (localOllama()) {
+         return send(nativeRequest(messages, temperature, timeoutSec), true)
+               .exceptionallyCompose(error -> send(compatRequest(messages, maxTokens, temperature, timeoutSec), false))
+               .exceptionally(error -> {
+                  throw new CompletionException(friendly(error));
+               });
+      }
+      return send(compatRequest(messages, maxTokens, temperature, timeoutSec), false)
+            .exceptionally(error -> {
+               throw new CompletionException(friendly(error));
+            });
+   }
+
+   private static HttpRequest nativeRequest(JsonArray messages, double temperature, int timeoutSec) {
       JsonObject body = new JsonObject();
       body.addProperty("model", KnockerConfig.model);
       body.add("messages", messages);
-
-      String url = KnockerConfig.apiUrl;
-      boolean nativeApi = localOllama();
-      if (nativeApi) {
-         url = url.replaceAll("/v1/chat/completions/?$", "/api/chat");
-         body.addProperty("stream", false);
-         body.addProperty("keep_alive", "30m");
-         JsonObject opt = new JsonObject();
-         opt.addProperty("temperature", temperature);
-         // num_predict намеренно не ограничиваем: длинная сцена не должна обрываться.
-         opt.addProperty("num_ctx", 8192);
-         if ("cpu".equals(KnockerConfig.aiDevice)) {
-            opt.addProperty("num_gpu", 0);
-         }
-         body.add("options", opt);
-      } else {
-         body.addProperty("max_tokens", maxTokens);
-         body.addProperty("temperature", temperature);
+      body.addProperty("stream", false);
+      body.addProperty("keep_alive", "30m");
+      JsonObject opt = new JsonObject();
+      opt.addProperty("temperature", temperature);
+      // num_predict намеренно не ограничиваем: длинная сцена не должна обрываться.
+      opt.addProperty("num_ctx", 8192);
+      if ("cpu".equals(KnockerConfig.aiDevice)) {
+         opt.addProperty("num_gpu", 0);
       }
+      body.add("options", opt);
+      return request(nativeUrl(), body, timeoutSec);
+   }
 
-      HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+   private static HttpRequest compatRequest(JsonArray messages, int maxTokens, double temperature, int timeoutSec) {
+      JsonObject body = new JsonObject();
+      body.addProperty("model", KnockerConfig.model);
+      body.add("messages", messages);
+      body.addProperty("max_tokens", maxTokens);
+      body.addProperty("temperature", temperature);
+      if (localOllama()) {
+         body.addProperty("stream", false);
+      }
+      return request(compatUrl(), body, timeoutSec);
+   }
+
+   private static String nativeUrl() {
+      String url = KnockerConfig.apiUrl;
+      if (url.endsWith("/api/chat")) {
+         return url;
+      }
+      String base = url.replaceAll("/v1/chat/completions/?$", "");
+      return base.replaceAll("/+$", "") + "/api/chat";
+   }
+
+   private static String compatUrl() {
+      String url = KnockerConfig.apiUrl;
+      if (url.endsWith("/api/chat")) {
+         return url.replaceAll("/api/chat/?$", "/v1/chat/completions");
+      }
+      return url;
+   }
+
+   private static HttpRequest request(String url, JsonObject body, int timeoutSec) {
+      return HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(timeoutSec))
             .header("Content-Type", "application/json; charset=utf-8")
-            .header("Authorization", "Bearer " + KnockerConfig.apiKey)
+            .header("Authorization", "Bearer " + (KnockerConfig.apiKey.isBlank() ? "ollama" : KnockerConfig.apiKey))
             .POST(BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
             .build();
+   }
 
+   private static CompletableFuture<String> send(HttpRequest request, boolean nativeApi) {
       return HTTP.sendAsync(request, BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
          if (response.statusCode() != 200) {
             throw new IllegalStateException(describeError(response.statusCode(), response.body()));
@@ -103,6 +147,34 @@ public class KnockerAI {
                ? json.getAsJsonObject("message")
                : json.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message");
          return msg.get("content").getAsString();
+      });
+   }
+
+   private static String friendly(Throwable error) {
+      Throwable cause = error;
+      while (cause != null && cause.getCause() != null) {
+         cause = cause.getCause();
+      }
+      if (cause == null) {
+         return "неизвестная ошибка";
+      }
+      String msg = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+      if (msg.contains("Connection refused") || msg.contains("ConnectException")) {
+         return "Ollama не запущена на 127.0.0.1:11434. Запусти её или введи /knockerai install";
+      }
+      if (msg.contains("model") && msg.contains("not found")) {
+         return "модель " + KnockerConfig.model + " не скачана. Введи /knockerai install";
+      }
+      return msg;
+   }
+
+   /** Быстрая проверка «живой ли ИИ» для /knockerai test. */
+   public static CompletableFuture<String> selfTest() {
+      JsonArray messages = new JsonArray();
+      messages.add(message("user", "Ответь одним словом: жив?"));
+      return chat(messages, 20, 0.3, 90).thenApply(text -> {
+         String t = text == null ? "" : text.trim().replaceAll("\s+", " ");
+         return t.length() > 120 ? t.substring(0, 120) : t;
       });
    }
 

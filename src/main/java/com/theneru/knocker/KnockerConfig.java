@@ -116,15 +116,30 @@ public final class KnockerConfig {
       }
    }
 
+   /**
+    * Режим ИИ. api_key теперь НЕ обязателен: локальной Ollama ключ не нужен,
+    * а раньше пустой api_key молча выключал ИИ, и мод отвечал скриптами.
+    */
    public static boolean useExternalAI() {
-      boolean var10000;
-      switch (aiMode) {
-         case "offline" -> var10000 = false;
-         case "api" -> var10000 = true;
-         default -> var10000 = !apiKey.isBlank();
+      if ("offline".equals(aiMode)) {
+         return false;
       }
+      if (apiKey.isBlank() && isLocalEndpoint()) {
+         // Ollama не проверяет ключ, но OpenAI-совместимые клиенты требуют непустой.
+         apiKey = "ollama";
+      }
+      switch (aiMode) {
+         case "api":
+            return true;
+         default:
+            return !apiKey.isBlank() || isLocalEndpoint();
+      }
+   }
 
-      return var10000;
+   /** Локальная Ollama обслуживает и /api/chat, и /v1/chat/completions. */
+   public static boolean isLocalEndpoint() {
+      String u = apiUrl == null ? "" : apiUrl.toLowerCase();
+      return u.contains("127.0.0.1") || u.contains("localhost") || u.contains("[::1]");
    }
 
    public static void load() {

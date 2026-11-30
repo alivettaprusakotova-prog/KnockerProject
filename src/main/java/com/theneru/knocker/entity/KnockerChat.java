@@ -1,6 +1,7 @@
 package com.theneru.knocker.entity;
 
 import com.theneru.knocker.AiKnocker;
+import com.theneru.knocker.KnockerAISetup;
 import com.theneru.knocker.KnockerAdvancements;
 import com.theneru.knocker.KnockerConfig;
 import com.theneru.knocker.KnockerMemoryStore;
@@ -28,6 +29,7 @@ public class KnockerChat {
    private final Random random = new Random();
    private boolean waitingForAI = false;
    private boolean pendingRude;
+   private int lastAiErrorTick = -100000;
    private final KnockerBrain brain;
    private int lastSpokeTick = -100000;
    private final Deque<Outgoing> queue = new ArrayDeque();
@@ -122,8 +124,15 @@ public class KnockerChat {
       this.waitingForAI = true;
       player.method_7353(class_2561.method_43470("§8Кнокер печатает..."), true);
       List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerMemoryStore.PROMPT_HISTORY));
-      KnockerAI.ask(this.knocker, player, message, snapshot)
-            .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
+      try {
+         KnockerAI.ask(this.knocker, player, message, snapshot)
+               .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
+      } catch (Throwable t) {
+         // Если ask() упал ещё до отправки запроса, флаг ожидания нельзя оставлять
+         // включённым: иначе мод замолкает навсегда и отвечает только скриптами.
+         this.waitingForAI = false;
+         this.onAiResult(player, message, null, t, giftGiven);
+      }
    }
 
    private String fixNameMixup(class_1657 player, String text) {
@@ -153,6 +162,8 @@ public class KnockerChat {
          }
       }
 
+      player.method_7353(class_2561.method_43470(""), true);
+
       if (error == null && reply != null && !reply.isBlank()) {
          String[] parsed = KnockerAI.extractAction(reply);
          String text = KnockerAI.tidy(KnockerAI.keepRussian(parsed[0]));
@@ -171,11 +182,23 @@ public class KnockerChat {
          this.remember(player, message, text);
          this.doAiAction(parsed[1], parsed[2], player, giftAlreadyGiven);
       } else {
-         Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-         String why = cause == null ? "пустой ответ" : cause.getMessage();
-         AiKnocker.LOGGER.warn("Локальная модель не ответила: {}", why, cause);
-         if (KnockerConfig.debug) {
-            player.method_7353(class_2561.method_43470("§8[AI Knocker] ИИ: " + why), false);
+         Throwable cause = error;
+         while (cause != null && cause.getCause() != null) {
+            cause = cause.getCause();
+         }
+         String why = cause == null || cause.getMessage() == null ? "пустой ответ" : cause.getMessage();
+         AiKnocker.LOGGER.warn("Модель не ответила: {}", why, error);
+         // Ошибку ИИ показываем ВСЕГДА (не только при debug=true), иначе мод просто
+         // выглядит так, будто он отвечает скриптами. Не спамим чаще раза в 30 секунд.
+         int now = this.knocker.tickCounter;
+         if (now - this.lastAiErrorTick > 600) {
+            this.lastAiErrorTick = now;
+            player.method_7353(class_2561.method_43470("§c[AI Knocker] §7ИИ не ответил: §f" + why), false);
+            player.method_7353(class_2561.method_43470("§8Проверь: §7/knockerai test §8· запусти Ollama · §7/knockerai install"), false);
+            if (why.contains("не запущена")) {
+               // Ollama лежит рядом с игрой, но процесс не поднят — пробуем запустить сами.
+               KnockerAISetup.ensureRunningAsync();
+            }
          }
 
          String line = this.brain.ambient(this.knocker.getPhase());

@@ -125,19 +125,25 @@ public final class KnockerAISetup {
       KnockerConfig.save("ai_setup", "declined");
    }
 
+   /** Пробует поднять локальную Ollama в фоне (если она лежит в .minecraft/aiknocker). */
+   public static void ensureRunningAsync() {
+      runAsync(KnockerAISetup::ensureOllamaRunning);
+   }
+
    public static String status() {
       if (busy) {
          return status;
-      } else {
-         String var10000;
-         switch (KnockerConfig.aiSetup) {
-            case "done" -> var10000 = "ИИ работает (" + KnockerConfig.model + ")";
-            case "declined" -> var10000 = "ИИ выключен. Включить: /knockerai install";
-            default -> var10000 = "ИИ не установлен. Установить: /knockerai install";
-         }
-
-         return var10000;
       }
+
+      String mode = KnockerConfig.useExternalAI() ? "включён" : "выключен (ai_mode=offline)";
+      String ping = ping() ? "Ollama отвечает" : "Ollama не отвечает";
+      String setup = switch (KnockerConfig.aiSetup) {
+         case "done" -> "настроен";
+         case "declined" -> "установка отклонена";
+         default -> "не настроен";
+      };
+      return "ИИ " + mode + " · " + setup + " · " + ping
+            + " · " + KnockerConfig.model + " · " + KnockerConfig.apiUrl;
    }
 
    private static void install() {

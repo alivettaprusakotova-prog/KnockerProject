@@ -23,3 +23,7 @@ Thumbs.db
 # Local AI runtime
 aiknocker/
 config/
+
+# Built jars
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

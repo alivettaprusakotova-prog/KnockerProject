@@ -3,6 +3,7 @@ package com.theneru.knocker;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.theneru.knocker.entity.KnockerAI;
 import com.theneru.knocker.entity.KnockerEntity;
 import com.theneru.knocker.net.KnockerActionPayload;
 import java.nio.file.Path;
@@ -236,6 +237,29 @@ public class AiKnocker implements ModInitializer {
             return 1;
          }))).then(class_2170.method_9247("status").executes((context) -> {
             ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status()), false);
+            return 1;
+         })).then(class_2170.method_9247("test").executes((context) -> {
+            class_2168 src = (class_2168)context.getSource();
+            src.method_9226(() -> class_2561.method_43470("§7Проверяю ИИ: " + KnockerConfig.apiUrl + " · модель " + KnockerConfig.model), false);
+            KnockerAI.selfTest().whenComplete((answer, error) -> {
+               MinecraftServer srv = AiKnocker.server;
+               if (srv == null) {
+                  return;
+               }
+
+               srv.execute(() -> {
+                  if (error == null) {
+                     src.method_9226(() -> class_2561.method_43470("§a[AI Knocker] ИИ отвечает: §f" + answer), false);
+                  } else {
+                     Throwable cause = error;
+                     while (cause != null && cause.getCause() != null) {
+                        cause = cause.getCause();
+                     }
+                     String why = cause == null || cause.getMessage() == null ? String.valueOf(error) : cause.getMessage();
+                     src.method_9226(() -> class_2561.method_43470("§c[AI Knocker] ИИ не отвечает: §f" + why), false);
+                  }
+               });
+            });
             return 1;
          })));
          dispatcher.register((LiteralArgumentBuilder)((LiteralArgumentBuilder)class_2170.method_9247("knockerbug").executes((context) -> bugReport((class_2168)context.getSource(), ""))).then(class_2170.method_9244("text", StringArgumentType.greedyString()).executes((context) -> bugReport((class_2168)context.getSource(), StringArgumentType.getString(context, "text")))));
