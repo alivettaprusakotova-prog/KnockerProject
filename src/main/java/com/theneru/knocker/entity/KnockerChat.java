@@ -30,8 +30,10 @@ public class KnockerChat {
    private boolean waitingForAI = false;
    /** Тик, когда был отправлен текущий запрос: страховка от зависшего ответа. */
    private int aiStartedTick = -1;
-   /** Сколько тиков ждём ответ, прежде чем считаем запрос мёртвым (3 минуты). */
-   private static final int AI_WATCHDOG_TICKS = 3600;
+   /** Дедлайн ожидания: таймаут из конфига плюс минута запаса. */
+   private int watchdogTicks() {
+      return (KnockerConfig.aiTimeout + 60) * 20;
+   }
    private boolean pendingRude;
    private int lastAiErrorTick = -100000;
    private boolean aiReactionBusy;
@@ -142,7 +144,7 @@ public class KnockerChat {
       this.waitingForAI = true;
       this.aiStartedTick = this.knocker.tickCounter;
       player.method_7353(class_2561.method_43470("§8Кнокер печатает..."), true);
-      List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerMemoryStore.PROMPT_HISTORY));
+      List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerConfig.promptHistory));
       try {
          KnockerAI.ask(this.knocker, player, message, snapshot)
                .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
@@ -394,9 +396,10 @@ public class KnockerChat {
     * снимаем блокировку. Иначе флаг waitingForAI остаётся навсегда и мод замолкает.
     */
    private void checkAiWatchdog() {
+      int limit = this.watchdogTicks();
       if (this.waitingForAI && this.aiStartedTick > 0
-            && this.knocker.tickCounter - this.aiStartedTick > AI_WATCHDOG_TICKS) {
-         AiKnocker.LOGGER.warn("Ответ модели не пришёл за {} тиков — снимаю блокировку чата", AI_WATCHDOG_TICKS);
+            && this.knocker.tickCounter - this.aiStartedTick > limit) {
+         AiKnocker.LOGGER.warn("Ответ модели не пришёл за {} тиков — снимаю блокировку чата", limit);
          this.waitingForAI = false;
          this.aiStartedTick = -1;
          String next = this.queuedMessage;

@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.class_1657;
@@ -61,7 +62,7 @@ public class KnockerAI {
       messages.add(message("user", playerMessage));
       messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Никакого китайского, японского или английского. Не пиши от лица игрока."));
       // 450 токенов и трёхминутный таймаут: gemma3:4b на CPU часто думает дольше 30 секунд.
-      return chat(messages, 450, 0.6, 180).thenApply(KnockerAI::clean);
+      return chat(messages, 450, 0.6, KnockerConfig.aiTimeout).thenApply(KnockerAI::clean);
    }
 
    private static boolean localOllama() {
@@ -92,11 +93,11 @@ public class KnockerAI {
       body.addProperty("model", KnockerConfig.model);
       body.add("messages", messages);
       body.addProperty("stream", false);
-      body.addProperty("keep_alive", "30m");
+      body.addProperty("keep_alive", KnockerConfig.keepAlive);
       JsonObject opt = new JsonObject();
       opt.addProperty("temperature", temperature);
       // num_predict намеренно не ограничиваем: длинная сцена не должна обрываться.
-      opt.addProperty("num_ctx", 8192);
+      opt.addProperty("num_ctx", KnockerConfig.numCtx);
       if ("cpu".equals(KnockerConfig.aiDevice)) {
          opt.addProperty("num_gpu", 0);
       }
@@ -143,7 +144,10 @@ public class KnockerAI {
    }
 
    private static CompletableFuture<String> send(HttpRequest request, boolean nativeApi) {
-      return HTTP.sendAsync(request, BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
+      // HttpRequest.timeout() не всегда срабатывает для долгих ответов Ollama,
+      // поэтому дублируем его своим дедлайном. Без этого флаг "печатает"
+      // оставался включённым навсегда и чат замолкал.
+      CompletableFuture<String> future = HTTP.sendAsync(request, BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
          if (response.statusCode() != 200) {
             throw new IllegalStateException(describeError(response.statusCode(), response.body()));
          }
@@ -152,8 +156,13 @@ public class KnockerAI {
          JsonObject msg = nativeApi
                ? json.getAsJsonObject("message")
                : json.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message");
+         if (msg == null) {
+            throw new IllegalStateException("модель вернула пустой ответ");
+         }
          return msg.get("content").getAsString();
       });
+
+      return future.orTimeout(request.timeout().orElse(Duration.ofSeconds(240)).toSeconds() + 30, TimeUnit.SECONDS);
    }
 
    private static String friendly(Throwable error) {
@@ -178,7 +187,7 @@ public class KnockerAI {
    public static CompletableFuture<String> selfTest() {
       JsonArray messages = new JsonArray();
       messages.add(message("user", "Ответь одним словом: жив?"));
-      return chat(messages, 20, 0.3, 90).thenApply(text -> {
+      return chat(messages, 20, 0.3, Math.min(90, KnockerConfig.aiTimeout)).thenApply(text -> {
          String t = text == null ? "" : text.trim().replaceAll("\s+", " ");
          return t.length() > 120 ? t.substring(0, 120) : t;
       });
@@ -363,7 +372,7 @@ public class KnockerAI {
       List<String> diary = KnockerMemoryStore.diary(player.method_5667());
       if (!diary.isEmpty()) {
          memory.append("\nТвой дневник (самое свежее внизу, помни всё):\n");
-         for (String fact : diary.subList(Math.max(0, diary.size() - KnockerMemoryStore.PROMPT_DIARY), diary.size())) {
+         for (String fact : diary.subList(Math.max(0, diary.size() - KnockerConfig.promptDiary), diary.size())) {
             memory.append("- ").append(fact).append('\n');
          }
       }
@@ -450,7 +459,7 @@ public class KnockerAI {
 
       JsonArray messages = new JsonArray();
       messages.add(message("user", prompt));
-      return chat(messages, 220, 0.3, 240).exceptionally(e -> "").thenApply(text -> {
+      return chat(messages, 220, 0.3, KnockerConfig.aiTimeout).exceptionally(e -> "").thenApply(text -> {
          List<String> facts = new ArrayList<>();
          for (String line : text.split("\n")) {
             String l = line.trim();
@@ -486,7 +495,7 @@ public class KnockerAI {
             .append("2-3 фразы, страстно и по-своему. Без эмодзи и без списков.");
       messages.add(message("user", ask.toString()));
       messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Не пиши от лица игрока. Не благодари сухо — это подарок от любимой."));
-      return chat(messages, 300, 0.75, 120).thenApply(KnockerAI::clean);
+      return chat(messages, 300, 0.75, KnockerConfig.aiTimeout).thenApply(KnockerAI::clean);
    }
 
    /** Реакция на прикосновение/ПКМ: модель обыгрывает жест игрока. */
@@ -499,7 +508,7 @@ public class KnockerAI {
             + (touchCount > 4 ? "Она трогает тебя очень часто — скажи, что это сводит тебя с ума." : "Не будь холодным.");
       messages.add(message("user", ask));
       messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Не пиши от лица игрока."));
-      return chat(messages, 250, 0.8, 120).thenApply(KnockerAI::clean);
+      return chat(messages, 250, 0.8, KnockerConfig.aiTimeout).thenApply(KnockerAI::clean);
    }
 
    /**
