@@ -241,7 +241,21 @@ public class AiKnocker implements ModInitializer {
             String state = kk == null ? "" : " §8· чат: " + kk.getChat().aiState();
             ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status() + state), false);
             return 1;
-         })).then(class_2170.method_9247("reset").executes((context) -> {
+         })).then(class_2170.method_9247("models").executes((context) -> {
+            class_2168 src = (class_2168)context.getSource();
+            String list = KnockerAISetup.installedModels();
+            src.method_9226(() -> class_2561.method_43470("§7Модели в Ollama: §f" + list), false);
+            src.method_9226(() -> class_2561.method_43470("§8Сейчас в моде: §f" + KnockerConfig.model
+                  + "§8 · сменить: §7/knockerai model имя"), false);
+            return 1;
+         })).then(class_2170.method_9247("model").then(class_2170.method_9244("name", StringArgumentType.word()).executes((context) -> {
+            String name = StringArgumentType.getString(context, "name");
+            KnockerConfig.save("model", name);
+            KnockerConfig.load();
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470(
+                  "§aМодель переключена на §f" + name + "§a. Проверь: §7/knockerai test"), false);
+            return 1;
+         }))).then(class_2170.method_9247("reset").executes((context) -> {
             class_3222 player = ((class_2168)context.getSource()).method_44023();
             KnockerEntity k = player == null ? null : findKnocker(player);
             if (k != null) {

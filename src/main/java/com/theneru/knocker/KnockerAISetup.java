@@ -361,15 +361,71 @@ public final class KnockerAISetup {
       }
    }
 
+   /**
+    * Сохраняет рабочие настройки, НЕ перетирая выбранную игроком модель.
+    * Раньше здесь жёстко писалось "gemma3:4b", поэтому любое переименование
+    * модели в Ollama слетало при каждом входе в мир.
+    */
    private static void useModel() {
       KnockerConfig.save("api_key", "ollama");
       KnockerConfig.save("api_url", "http://127.0.0.1:11434/v1/chat/completions");
-      if (!KnockerConfig.model.equals("knocker") || !hasModel("knocker")) {
-         KnockerConfig.save("model", "gemma3:4b");
+
+      String configured = KnockerConfig.model == null ? "" : KnockerConfig.model.trim();
+      if (configured.isEmpty() || !hasModel(configured)) {
+         if (hasModel("gemma3:4b")) {
+            KnockerConfig.save("model", "gemma3:4b");
+         } else {
+            String any = firstModel();
+            if (any != null) {
+               // Модель под другое имя — берём ту, что реально есть, вместо ошибки.
+               AiKnocker.LOGGER.info("Модель {} не найдена, использую {}", configured, any);
+               KnockerConfig.save("model", any);
+            }
+         }
       }
 
       KnockerConfig.save("ai_setup", "done");
       KnockerConfig.load();
+   }
+
+   /** Имя первой установленной модели — чтобы мод не падал, если модель переименовали. */
+   private static String firstModel() {
+      try {
+         HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:11434/api/tags"))
+               .timeout(Duration.ofSeconds(5L)).GET().build(), BodyHandlers.ofString());
+         for (JsonElement m : JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("models")) {
+            JsonObject o = m.getAsJsonObject();
+            if (o.has("name")) {
+               String n = o.get("name").getAsString();
+               if (!n.startsWith("nomic-embed")) {
+                  return n;
+               }
+            }
+         }
+      } catch (Exception ignored) {
+      }
+      return null;
+   }
+
+   /** Список всех установленных моделей — для /knockerai models. */
+   public static String installedModels() {
+      StringBuilder b = new StringBuilder();
+      try {
+         HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:11434/api/tags"))
+               .timeout(Duration.ofSeconds(5L)).GET().build(), BodyHandlers.ofString());
+         for (JsonElement m : JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("models")) {
+            JsonObject o = m.getAsJsonObject();
+            if (o.has("name")) {
+               if (b.length() > 0) {
+                  b.append(", ");
+               }
+               b.append(o.get("name").getAsString());
+            }
+         }
+      } catch (Exception e) {
+         return "не удалось получить список: " + e.getMessage();
+      }
+      return b.length() == 0 ? "нет ни одной модели" : b.toString();
    }
 
    private static boolean ping() {
