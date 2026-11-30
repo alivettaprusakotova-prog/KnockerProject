@@ -19,22 +19,34 @@ To honour the JVM settings for this build a single-use Daemon process will be fo
 Daemon will be stopped at the end of the build 
 
 > Configure project :
-Fabric Loom: 1.19.4
+Fabric Loom: 1.19.6
 
 > Task :clean
 
 > Task :compileJava
-/home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/client/KnockerActionScreen.java:36: error: local variables referenced from a lambda expression must be final or effectively final
-            ClientPlayNetworking.send(new KnockerActionPayload(i));
-                                                               ^
+/home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/entity/KnockerAI.java:75: error: no suitable constructor found for CompletionException(String)
+                  throw new CompletionException(friendly(error));
+                        ^
+    constructor CompletionException.CompletionException(String) is not applicable
+      (CompletionException(String) has protected access in CompletionException)
+    constructor CompletionException.CompletionException(Throwable) is not applicable
+      (argument mismatch; String cannot be converted to Throwable)
+/home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/entity/KnockerAI.java:80: error: no suitable constructor found for CompletionException(String)
+               throw new CompletionException(friendly(error));
+                     ^
+    constructor CompletionException.CompletionException(String) is not applicable
+      (CompletionException(String) has protected access in CompletionException)
+    constructor CompletionException.CompletionException(Throwable) is not applicable
+      (argument mismatch; String cannot be converted to Throwable)
 Note: Some input files use or override a deprecated API.
 Note: Recompile with -Xlint:deprecation for details.
 Note: Some input files use unchecked or unsafe operations.
 Note: Recompile with -Xlint:unchecked for details.
-1 error
+Note: Some messages have been simplified; recompile with -Xdiags:verbose to get full output
+2 errors
 
 > Task :compileJava FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1795527260584.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796048312276.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/KnockerProject/KnockerProject/build/reports/problems/problems-report.html
 
@@ -43,18 +55,30 @@ FAILURE: Build failed with an exception.
 * What went wrong:
 Execution failed for task ':compileJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin').
 > Compilation failed; see the compiler output below.
-  /home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/client/KnockerActionScreen.java:36: error: local variables referenced from a lambda expression must be final or effectively final
-              ClientPlayNetworking.send(new KnockerActionPayload(i));
-                                                                 ^
+  /home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/entity/KnockerAI.java:75: error: no suitable constructor found for CompletionException(String)
+                    throw new CompletionException(friendly(error));
+                          ^
+      constructor CompletionException.CompletionException(String) is not applicable
+        (CompletionException(String) has protected access in CompletionException)
+      constructor CompletionException.CompletionException(Throwable) is not applicable
+        (argument mismatch; String cannot be converted to Throwable)
+  /home/runner/work/KnockerProject/KnockerProject/src/main/java/com/theneru/knocker/entity/KnockerAI.java:80: error: no suitable constructor found for CompletionException(String)
+                 throw new CompletionException(friendly(error));
+                       ^
+      constructor CompletionException.CompletionException(String) is not applicable
+        (CompletionException(String) has protected access in CompletionException)
+      constructor CompletionException.CompletionException(Throwable) is not applicable
+        (argument mismatch; String cannot be converted to Throwable)
   Note: Some input files use or override a deprecated API.
   Note: Recompile with -Xlint:deprecation for details.
   Note: Some input files use unchecked or unsafe operations.
   Note: Recompile with -Xlint:unchecked for details.
-  1 error
+  Note: Some messages have been simplified; recompile with -Xdiags:verbose to get full output
+  2 errors
 
 * Try:
 > Check your code and dependencies to fix the compilation error(s)
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
 
-BUILD FAILED in 1m 6s
+BUILD FAILED in 40s
 2 actionable tasks: 2 executed
