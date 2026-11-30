@@ -72,12 +72,12 @@ public class KnockerAI {
          return send(nativeRequest(messages, temperature, timeoutSec), true)
                .exceptionallyCompose(error -> send(compatRequest(messages, maxTokens, temperature, timeoutSec), false))
                .exceptionally(error -> {
-                  throw new CompletionException(friendly(error));
+                  throw new CompletionException(new IllegalStateException(friendly(error)));
                });
       }
       return send(compatRequest(messages, maxTokens, temperature, timeoutSec), false)
             .exceptionally(error -> {
-               throw new CompletionException(friendly(error));
+               throw new CompletionException(new IllegalStateException(friendly(error)));
             });
    }
 
