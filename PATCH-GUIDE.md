@@ -22,7 +22,13 @@
 powershell -ExecutionPolicy Bypass -File .\tools\fix-config.ps1 -MinecraftDir "$env:APPDATA\.minecraft"
 ```
 
-В игре после правки: `/knockerreload`. Диагностика: `debug=true` в конфиге, команда `/knockerai status`, лог `%APPDATA%\.minecraft\logs\latest.log`.
+В игре после правки: `/knockerreload`. Диагностика:
+- `/knockerai status` — включён ли ИИ, отвечает ли Ollama, какая модель и адрес;
+- `/knockerai test` — живой запрос к модели, покажет ответ или точную ошибку;
+- `/knockerai install` — докачать/поднять Ollama, если её нет;
+- лог `%APPDATA%\.minecraft\logs\latest.log`.
+
+Ошибки ИИ теперь **всегда** пишутся в чат красным (раньше — только при `debug=true`), поэтому «мод отвечает скриптами» больше не будет молчаливым.
 
 Если ИИ не отвечает:
 1. `ollama list` — есть ли `gemma3:4b`, иначе `ollama pull gemma3:4b`.
