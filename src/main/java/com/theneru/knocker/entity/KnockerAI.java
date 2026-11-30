@@ -49,7 +49,13 @@ public class KnockerAI {
       JsonArray messages = new JsonArray();
       messages.add(message("system", buildSystemPrompt(knocker, player)));
       for (String[] h : history) {
-         messages.add(message(h[0], h[1]));
+         // Пустые реплики ломают некоторые сборки Ollama: чат начинает отвечать
+         // 400/500 и мод выглядит «мёртвым». Такие строки не отправляем.
+         if (h == null || h.length < 2 || h[0] == null || h[1] == null || h[1].isBlank()) {
+            continue;
+         }
+         String role = "assistant".equals(h[0]) ? "assistant" : "user";
+         messages.add(message(role, h[1].trim()));
       }
 
       messages.add(message("user", playerMessage));

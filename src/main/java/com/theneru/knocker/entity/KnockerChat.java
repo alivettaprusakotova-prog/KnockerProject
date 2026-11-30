@@ -28,9 +28,14 @@ public class KnockerChat {
    private final KnockerMovement movement;
    private final Random random = new Random();
    private boolean waitingForAI = false;
+   /** Тик, когда был отправлен текущий запрос: страховка от зависшего ответа. */
+   private int aiStartedTick = -1;
+   /** Сколько тиков ждём ответ, прежде чем считаем запрос мёртвым (3 минуты). */
+   private static final int AI_WATCHDOG_TICKS = 3600;
    private boolean pendingRude;
    private int lastAiErrorTick = -100000;
    private boolean aiReactionBusy;
+   private int lastAwayNoteTick = -100000;
    private final KnockerBrain brain;
    private int lastSpokeTick = -100000;
    private final Deque<Outgoing> queue = new ArrayDeque();
@@ -57,7 +62,17 @@ public class KnockerChat {
     * прямая просьба о подарке: она всегда исполняется мгновенно.
     */
    public void handlePlayerMessage(class_1657 player, String message) {
-      if (player == null || message == null || message.isBlank() || this.knocker.isAway()) {
+      if (player == null || message == null || message.isBlank()) {
+         return;
+      }
+
+      if (this.knocker.isAway()) {
+         // Раньше сообщение просто терялось, и выглядело так, будто Кнокер оглох.
+         if (this.knocker.tickCounter - this.lastAwayNoteTick > 600) {
+            this.lastAwayNoteTick = this.knocker.tickCounter;
+            player.method_7353(class_2561.method_43470(
+                  "§8[Кнокер] его нет рядом. Он вернётся, и тогда ты сможешь позвать его."), false);
+         }
          return;
       }
 
@@ -114,6 +129,8 @@ public class KnockerChat {
 
       if (this.waitingForAI) {
          this.queuedMessage = message;
+         player.method_7353(class_2561.method_43470(
+               "§8он ещё отвечает на прошлое... это сообщение уйдёт сразу после."), true);
          return;
       }
 
@@ -123,6 +140,7 @@ public class KnockerChat {
       }
 
       this.waitingForAI = true;
+      this.aiStartedTick = this.knocker.tickCounter;
       player.method_7353(class_2561.method_43470("§8Кнокер печатает..."), true);
       List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerMemoryStore.PROMPT_HISTORY));
       try {
@@ -150,6 +168,7 @@ public class KnockerChat {
 
    private void onAiResult(class_1657 player, String message, String reply, Throwable error, boolean giftAlreadyGiven) {
       this.waitingForAI = false;
+      this.aiStartedTick = -1;
       if (this.knocker.method_31481() || player.method_31481()) {
          return;
       }
@@ -370,7 +389,47 @@ public class KnockerChat {
       // Редкие атмосферные реплики вместо частых скриптовых фраз из STATEMENT/FLIRT.
       this.say(player, this.brain.ambient(this.knocker.getPhase()));
    }
+   /**
+    * Если ответ модели потерялся (таймаут молчания, выключенный ПК, зависший HTTP),
+    * снимаем блокировку. Иначе флаг waitingForAI остаётся навсегда и мод замолкает.
+    */
+   private void checkAiWatchdog() {
+      if (this.waitingForAI && this.aiStartedTick > 0
+            && this.knocker.tickCounter - this.aiStartedTick > AI_WATCHDOG_TICKS) {
+         AiKnocker.LOGGER.warn("Ответ модели не пришёл за {} тиков — снимаю блокировку чата", AI_WATCHDOG_TICKS);
+         this.waitingForAI = false;
+         this.aiStartedTick = -1;
+         String next = this.queuedMessage;
+         this.queuedMessage = null;
+         if (next != null) {
+            class_1657 target = this.knocker.getChosen(32.0F);
+            if (target != null) {
+               MinecraftServer srv = target.method_5682();
+               if (srv != null) {
+                  srv.execute(() -> this.handlePlayerMessage(target, next));
+               }
+            }
+         }
+      }
+   }
+
+   /** Аварийная кнопка: снять блокировку, если ИИ завис. */
+   public void resetAiWait() {
+      this.waitingForAI = false;
+      this.aiStartedTick = -1;
+      this.queuedMessage = null;
+   }
+
+   public String aiState() {
+      if (!this.waitingForAI) {
+         return "свободен";
+      }
+      int waited = this.knocker.tickCounter - this.aiStartedTick;
+      return "ждёт ответа " + Math.max(0, waited / 20) + " сек" + (this.queuedMessage != null ? " (есть очередь)" : "");
+   }
+
    public void tick() {
+      this.checkAiWatchdog();
       Outgoing next = (Outgoing)this.queue.peekFirst();
       if (next == null) {
          this.queueTimer = 0;

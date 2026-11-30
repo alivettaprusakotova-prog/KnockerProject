@@ -236,7 +236,18 @@ public class AiKnocker implements ModInitializer {
             ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7Хорошо. Кнокер будет отвечать своими словами. Передумаешь — /knockerai install"), false);
             return 1;
          }))).then(class_2170.method_9247("status").executes((context) -> {
-            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status()), false);
+            class_3222 who = ((class_2168)context.getSource()).method_44023();
+            KnockerEntity kk = who == null ? null : findKnocker(who);
+            String state = kk == null ? "" : " §8· чат: " + kk.getChat().aiState();
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status() + state), false);
+            return 1;
+         })).then(class_2170.method_9247("reset").executes((context) -> {
+            class_3222 player = ((class_2168)context.getSource()).method_44023();
+            KnockerEntity k = player == null ? null : findKnocker(player);
+            if (k != null) {
+               k.getChat().resetAiWait();
+            }
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§aБлокировка чата снята. Напиши ему ещё раз."), false);
             return 1;
          })).then(class_2170.method_9247("test").executes((context) -> {
             class_2168 src = (class_2168)context.getSource();
