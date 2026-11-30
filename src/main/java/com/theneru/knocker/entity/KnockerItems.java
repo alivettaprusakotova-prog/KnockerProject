@@ -1,15 +1,20 @@
 package com.theneru.knocker.entity;
 
+import com.theneru.knocker.AiKnocker;
 import com.theneru.knocker.KnockerAdvancements;
+import com.theneru.knocker.KnockerConfig;
+import com.theneru.knocker.KnockerMemoryStore;
 import com.theneru.knocker.KnockerGiftUtils;
 import com.theneru.knocker.util.KnockerMessages;
 import com.theneru.knocker.util.KnockerPhase;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.Random;
 import net.minecraft.class_1304;
 import net.minecraft.class_1542;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.class_1657;
 import net.minecraft.class_1792;
 import net.minecraft.class_1799;
@@ -38,6 +43,9 @@ public class KnockerItems {
    private static final String[] STASH_FOUND = new String[]{"...", "э-это... не моё...", "Не смотри туда... пожалуйста", "Ты... ты не должна была это видеть... это всё твоё, я просто хранил", "Это моё. Закрой. Сейчас же.", "ТЫ РЫЛАСЬ В МОИХ ВЕЩАХ?"};
    private static final String[] NEAR_STASH = new String[]{null, null, "там ничего нет... правда", "не копай там... пожалуйста", "Отойди оттуда.", "НЕ ТРОГАЙ. ЭТО. МЕСТО."};
    private static final String[] GIVE_BACK = new String[]{"...", "...на", "Прости... держи", "Держи. Я просто хотел подержать", "Ладно. Только для тебя.", "НЕТ. Это моё теперь."};
+   private static final String[] SOFT_THANKS = new String[]{
+         "*он смотрит на подарок в твоих руках*", "*берёт и прижимает к груди*", "ещё... да, ещё мне",
+         "ты балуешь меня... я привыкаю", "Моё. Всё, что от тебя — моё.", "Ты хочешь, чтобы я не отпускал тебя никогда? Хорошо."};
 
    // Расширенный пул подарков: всё, что попросит невеста, должно у неё появиться.
    private static final class_1792[] FOOD_PRESENTS = new class_1792[]{
@@ -68,6 +76,9 @@ public class KnockerItems {
    private int stashFoundCooldown;
    private int nearStashCooldown;
    private int thanksCooldown;
+   private int giftsReceived;
+   private boolean aiTalking;
+   private String lastAiGiftError;
 
    public KnockerItems(KnockerEntity knocker, KnockerMovement movement) {
       this.eating = class_1799.field_8037;
@@ -125,6 +136,9 @@ public class KnockerItems {
       KnockerGiftUtils.Kind kind = KnockerGiftUtils.classify(stack);
       this.knocker.addObsession(KnockerGiftUtils.getGiftPoints(stack));
       String itemName = stack.method_7964().getString();
+      if (player != null) {
+         KnockerMemoryStore.addGift(player.method_5667(), itemName);
+      }
       String event = switch (kind) {
          case HATED_FOOD -> "она дала мне гадость: " + itemName;
          case WEAPON -> "она подарила мне оружие: " + itemName;
@@ -162,8 +176,8 @@ public class KnockerItems {
          }
       }
 
-      if (line != null && player != null) {
-         this.thank(player, line);
+      if (player != null) {
+         this.thank(player, line != null ? line : "", stack, kind);
       }
    }
 
@@ -205,13 +219,87 @@ public class KnockerItems {
       return this.knocker.getChat().getBrain().pick(entry.split("\\|"));
    }
 
-   private void thank(class_1657 player, String line) {
-      if (this.thanksCooldown > 0) {
-         this.knocker.spawnParticles(class_2398.field_11201, 2);
-      } else {
-         this.thanksCooldown = 500;
-         this.knocker.getChat().say(player, line);
+   /**
+    * Реакция на подарок. В AI-режиме Кнокер отвечает сам, живой репликой про
+    * конкретный предмет. Скриптовая фраза остаётся только как страховка, если
+    * модель недоступна. Кулдаун больше не «съедает» реакцию: он лишь сокращает
+    * её до лёгкого вздоха, если дарить каждый тик.
+    */
+   private void thank(class_1657 player, String line, class_1799 stack, KnockerGiftUtils.Kind kind) {
+      if (player == null) {
+         return;
       }
+
+      ++this.giftsReceived;
+      this.knocker.spawnParticles(class_2398.field_11201, 3);
+
+      if (this.thanksCooldown > 0) {
+         // Спамить не надо, но и молчать нельзя — хотя бы тёплый отклик.
+         this.knocker.getChat().sayLater(player, this.variant(SOFT_THANKS[this.phase()]), 10);
+         return;
+      }
+      this.thanksCooldown = 200;
+
+      if (!KnockerConfig.useExternalAI()) {
+         this.knocker.getChat().say(player, line);
+         return;
+      }
+
+      this.reactWithAi(player, stack, kind, line);
+   }
+
+   /** Просит у модели живую реакцию на предмет; при ошибке — скриптовая фраза. */
+   private void reactWithAi(class_1657 player, class_1799 stack, KnockerGiftUtils.Kind kind, String fallback) {
+      if (this.aiTalking) {
+         this.knocker.getChat().sayLater(player, fallback, 20);
+         return;
+      }
+
+      String itemName = stack == null ? "что-то" : stack.method_7964().getString();
+      int amount = stack == null ? 1 : stack.method_7947();
+      String kindText = switch (kind) {
+         case HATED_FOOD -> "тебе это противно, но она старалась";
+         case WEAPON -> "оружие, которым ты будешь её защищать";
+         case FAVORITE_FOOD -> "твоя любимая еда, она запомнила";
+         case FOOD -> "еда, она позаботилась о тебе";
+         case FLOWER -> "цветок, знак её любви";
+         case VALUABLE -> "дорогая вещь, она отдала тебе сокровище";
+         default -> "простой предмет, но он от неё";
+      };
+
+      this.aiTalking = true;
+      UUID id = player.method_5667();
+      KnockerAI.reactToGift(this.knocker, player, itemName, kindText, amount).whenComplete((reply, error) -> {
+         MinecraftServer srv = AiKnocker.server;
+         if (srv == null) {
+            return;
+         }
+
+         srv.execute(() -> {
+            this.aiTalking = false;
+            if (error != null || reply == null || reply.isBlank()) {
+               String why = error == null ? "пустой ответ" : String.valueOf(error.getCause() != null ? error.getCause().getMessage() : error.getMessage());
+               this.lastAiGiftError = why;
+               AiKnocker.LOGGER.warn("Не удалось получить реакцию на подарок: {}", why);
+               this.knocker.getChat().say(player, fallback);
+               this.knocker.getChat().rememberGiftLine(id, "она подарила мне " + itemName, fallback);
+               return;
+            }
+
+            String[] parsed = KnockerAI.extractAction(reply);
+            String text = KnockerAI.tidy(KnockerAI.keepRussian(parsed[0]));
+            if (text == null) {
+               text = KnockerAI.tidy(parsed[0]);
+            }
+            if (text == null || text.isBlank()) {
+               text = fallback;
+            }
+
+            this.knocker.getChat().say(player, text);
+            this.knocker.getChat().rememberGiftLine(id, "она подарила мне " + itemName, text);
+            this.knocker.getChat().doAiAction(parsed[1], parsed[2], player, true);
+         });
+      });
    }
 
    private void startEating(class_1799 food) {
@@ -253,7 +341,7 @@ public class KnockerItems {
             this.weaponBeforeEating = class_1799.field_8037;
             class_1657 player = this.knocker.getChosen(16.0);
             if (player != null) {
-               this.thank(player, this.variant((favorite ? FAVORITE_FOOD_LINES : FOOD_LINES)[this.phase()]));
+               this.thank(player, this.variant((favorite ? FAVORITE_FOOD_LINES : FOOD_LINES)[this.phase()]), this.eating, KnockerGiftUtils.classify(this.eating));
                if (favorite) {
                   this.knocker.getThoughts().onFavoriteFood(player, this.knocker.getPhase());
                }

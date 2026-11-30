@@ -30,6 +30,7 @@ public class KnockerChat {
    private boolean waitingForAI = false;
    private boolean pendingRude;
    private int lastAiErrorTick = -100000;
+   private boolean aiReactionBusy;
    private final KnockerBrain brain;
    private int lastSpokeTick = -100000;
    private final Deque<Outgoing> queue = new ArrayDeque();
@@ -247,7 +248,41 @@ public class KnockerChat {
       }
    }
 
-   private void doAiAction(String action, String giftName, class_1657 player, boolean giftAlreadyGiven) {
+   /** Публичный вход для модулей (подарки/прикосновения): запомнить обмен без дублей. */
+   public void rememberGiftLine(UUID id, String event, String reply) {
+      KnockerMemoryStore.addMessage(id, "user", "*" + event + "*");
+      KnockerMemoryStore.addMessage(id, "assistant", reply);
+   }
+
+   /** Оживить прикосновение через ИИ, если он включён. */
+   public void reactToTouchWithAi(class_1657 player, int touchCount) {
+      if (!KnockerConfig.useExternalAI() || this.aiReactionBusy) {
+         return;
+      }
+      this.aiReactionBusy = true;
+      KnockerAI.reactToTouch(this.knocker, player, touchCount).whenComplete((reply, error) -> {
+         MinecraftServer srv = player.method_5682();
+         if (srv == null) {
+            this.aiReactionBusy = false;
+            return;
+         }
+         srv.execute(() -> {
+            this.aiReactionBusy = false;
+            if (error != null || reply == null || reply.isBlank()) {
+               return;
+            }
+            String[] parsed = KnockerAI.extractAction(reply);
+            String text = KnockerAI.tidy(KnockerAI.keepRussian(parsed[0]));
+            if (text == null || text.isBlank()) {
+               return;
+            }
+            this.say(player, text);
+            this.doAiAction(parsed[1], parsed[2], player, false);
+         });
+      });
+   }
+
+   public void doAiAction(String action, String giftName, class_1657 player, boolean giftAlreadyGiven) {
       if (action == null || action.isBlank()) {
          return;
       }

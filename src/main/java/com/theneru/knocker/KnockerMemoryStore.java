@@ -131,6 +131,10 @@ public final class KnockerMemoryStore {
                            m.facts = new HashMap();
                         }
 
+                        if (m.gifts == null) {
+                           m.gifts = new ArrayList();
+                        }
+
                         cleanDiary(m);
                         var4 = m;
                         break label72;
@@ -308,6 +312,26 @@ public final class KnockerMemoryStore {
       }
    }
 
+   /** Запоминает подаренные предметы: Кнокер потом на них ссылается. */
+   public static synchronized void addGift(UUID player, String item) {
+      if (item == null || item.isBlank()) {
+         return;
+      }
+      String t = item.trim();
+      Memory m = get(player);
+      if (!m.gifts.contains(t)) {
+         m.gifts.add(t);
+         while (m.gifts.size() > 40) {
+            m.gifts.remove(0);
+         }
+         save(player);
+      }
+   }
+
+   public static synchronized List<String> gifts(UUID player) {
+      return new ArrayList(get(player).gifts);
+   }
+
    public static synchronized List<String> herLines(UUID player) {
       return new ArrayList(get(player).herLines);
    }
@@ -347,6 +371,7 @@ public final class KnockerMemoryStore {
       public List<String[]> history = new ArrayList();
       public List<String> diary = new ArrayList();
       public List<String> herLines = new ArrayList();
+      public List<String> gifts = new ArrayList();
       public String gender = null;
       public Map<String, String> facts = new HashMap();
    }

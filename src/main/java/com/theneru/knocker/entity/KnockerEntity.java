@@ -95,6 +95,7 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
    private final Random random = new Random();
    private class_2338 homePos = null;
    private int ticksSinceTalk = 0;
+   private int touchCount = 0;
    private int nextRandomPhraseTick = 600;
    private int ambientCooldown = 0;
    private int homeMessageCooldown = 0;
@@ -1247,6 +1248,11 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
                this.addObsession(1);
                this.rememberEvent("она прикоснулась ко мне");
                this.chat.say(player, this.chat.getBrain().pick(TOUCH_LINES[p]));
+               // Каждое третье прикосновение — живой ответ от модели, чтобы ПКМ
+               // не превращался в повтор одной и той же скриптовой строки.
+               if (++this.touchCount % 3 == 0) {
+                  this.chat.reactToTouchWithAi(player, this.touchCount);
+               }
                this.thoughts.onTouch(player, this.getPhase());
                if (p == KnockerPhase.ATTACHED.ordinal() || p == KnockerPhase.LOVE.ordinal()) {
                   this.playAction("shy");
