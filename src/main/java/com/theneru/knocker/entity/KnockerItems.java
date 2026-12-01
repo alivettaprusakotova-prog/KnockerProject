@@ -484,6 +484,16 @@ public class KnockerItems {
       }
    }
 
+   /** «принеси котика», «хочу питомца», «дай яйцо». */
+   public static boolean isPetRequest(String raw) {
+      if (raw == null) {
+         return false;
+      }
+      String norm = KnockerMessages.normalize(raw);
+      return contains(norm, "питом", "животн", "котик", "кота", "кошк", "котён", "котен", "собак", "пёс", "пес",
+            "щен", "кролик", "попуга", "лис", "лису", "панд", "черепах", "пчёл", "пчел", "яйц", "звер");
+   }
+
    /** Прямой триггер из чата: «дай», «принеси», «подари», «хочу», «алмаз» и т.п. */
    public static boolean isGiftRequest(String raw) {
       if (raw == null) {

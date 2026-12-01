@@ -83,6 +83,7 @@ public class KnockerChat {
          return;
       }
 
+      this.knocker.getConsequences().onPlayerSpoke();
       KnockerAdvancements.grant(player, "first_contact");
       if (!KnockerBrain.isRudeText(message)) {
          this.knocker.getObserver().rememberQuote(message);
@@ -113,7 +114,14 @@ public class KnockerChat {
       }
 
       boolean wasGiftGiven = false;
-      if (KnockerItems.isGiftRequest(message)) {
+      if (KnockerItems.isPetRequest(message)) {
+         if (KnockerMessages.containsAny(norm, "яйц")) {
+            this.knocker.getPets().giveEgg(player, this.knocker.getItems(), this.knocker);
+         } else {
+            this.knocker.getPets().spawnPet(player, this.knocker.getItems(), this.knocker);
+         }
+         wasGiftGiven = true;
+      } else if (KnockerItems.isGiftRequest(message)) {
          wasGiftGiven = this.knocker.getItems().giftFromRequest(player, message);
       }
       final boolean giftGiven = wasGiftGiven;
@@ -319,6 +327,10 @@ public class KnockerChat {
          }
       } else if (action.startsWith("отой")) {
          this.movement.pauseFollow(player, 1200);
+      } else if (action.startsWith("яйц")) {
+         this.knocker.getPets().giveEgg(player, this.knocker.getItems(), this.knocker);
+      } else if (action.startsWith("животн") || action.startsWith("питом")) {
+         this.knocker.getPets().spawnPet(player, this.knocker.getItems(), this.knocker);
       } else if (action.startsWith("подар")) {
          if (!giftAlreadyGiven) {
             this.knocker.getItems().aiGift(player, giftName);

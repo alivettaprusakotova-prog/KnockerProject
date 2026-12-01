@@ -102,6 +102,8 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
    private final Set<UUID> ownDrops = new HashSet();
    private final Deque<String> events = new ArrayDeque();
    private final KnockerMovement movement = new KnockerMovement(this);
+   private final KnockerPets pets = new KnockerPets();
+   private final KnockerConsequences consequences = new KnockerConsequences(this);
    private final KnockerSteal steal;
    private final KnockerGuard guard;
    private final KnockerItems items;
@@ -349,6 +351,7 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
                      this.thoughts.tick(player);
                      if (!this.isAway()) {
                         this.gestures.tick(player);
+                        this.consequences.tick(player);
                      }
 
                      if (!this.ending.tick(player)) {
@@ -1207,6 +1210,14 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
 
    public KnockerMovement getKnockerMovement() {
       return this.movement;
+   }
+
+   public KnockerPets getPets() {
+      return this.pets;
+   }
+
+   public KnockerConsequences getConsequences() {
+      return this.consequences;
    }
 
    public KnockerObserver getObserver() {
