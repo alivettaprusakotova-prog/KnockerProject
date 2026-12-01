@@ -1,47 +1,49 @@
 package com.theneru.knocker.entity;
 
-import com.theneru.knocker.util.KnockerPhase;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import net.minecraft.class_1268;
 import net.minecraft.class_1657;
 import net.minecraft.class_1792;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
+import net.minecraft.class_1838;
 import net.minecraft.class_1937;
-import net.minecraft.class_243;
+import net.minecraft.class_2338;
+import net.minecraft.class_2398;
 import net.minecraft.class_3218;
+import net.minecraft.class_3965;
 
 /**
  * Живые спутники Кнокера: он приносит яйца призыва и выпускает животных рядом с ней.
- * Часть подарка — не предмет, а живое существо, которое останется рядом.
+ * Часть подарка — не предмет, а живое существо, которое останется с ней.
  */
 public final class KnockerPets {
    /** Яйца призыва, которые он может принести. */
    private static final class_1792[] SPAWN_EGGS = new class_1792[]{
-         class_1802.field_16314, // cat
-         class_1802.field_8485,  // wolf
-         class_1802.field_8227,  // rabbit
-         class_1802.field_8274,  // parrot
-         class_1802.field_18005, // fox
-         class_1802.field_8493,  // pig
-         class_1802.field_8607,  // sheep
-         class_1802.field_8433,  // cow
-         class_1802.field_20413, // bee
-         class_1802.field_28355, // axolotl
-         class_1802.field_37535, // frog
-         class_1802.field_30905, // goat
-         class_1802.field_8193,  // panda
-         class_1802.field_8117,  // horse
-         class_1802.field_8633,  // llama
-         class_1802.field_8435   // turtle
+         class_1802.field_16314, // кот
+         class_1802.field_8485,  // волк
+         class_1802.field_8227,  // кролик
+         class_1802.field_8274,  // попугай
+         class_1802.field_18005, // лиса
+         class_1802.field_8493,  // свинья
+         class_1802.field_8607,  // овца
+         class_1802.field_8433,  // корова
+         class_1802.field_20413, // пчела
+         class_1802.field_28355, // аксолотль
+         class_1802.field_37535, // лягушка
+         class_1802.field_30905, // коза
+         class_1802.field_8193,  // панда
+         class_1802.field_8117,  // лошадь
+         class_1802.field_8633,  // лама
+         class_1802.field_8435   // черепаха
    };
 
+   /** Реплики по фазам: на каждую фазу несколько вариантов. */
    private static final String[][] EGG_LINES = new String[][]{
-         {"...|*вертит яйцо в пальцах*", "*держит яйцо так осторожно, будто оно из стекла*"},
+         {"...", "*вертит яйцо в пальцах*", "*держит яйцо осторожно, будто оно из стекла*"},
          {"*протягивает тебе яйцо* кто-то будет ждать тебя дома", "яйцо?.. *смотрит на тебя* для тебя"},
-         {"*кладёт яйцо тебе в ладонь* пусть у тебя будет кто-то живой... кроме меня",
-               "бери. оно тёплое. как ты"},
+         {"*кладёт яйцо тебе в ладонь* пусть у тебя будет кто-то живой", "бери. оно тёплое. как ты"},
          {"Живое. Чтобы ты не была одна, когда я не рядом. Но я всегда рядом.",
                "*сжимает твою руку с яйцом* теперь нас трое"},
          {"*вкладывает яйцо в твою ладонь и не отпускает руку* Это наше. Наше животное. Наша семья.",
@@ -51,9 +53,8 @@ public final class KnockerPets {
    };
 
    private static final String[][] PET_LINES = new String[][]{
-         {"...|*смотрит на животное*", "*садится рядом и просто смотрит*"},
-         {"*присел рядом с животным* оно не убегает от меня... странно",
-               "*тихо* оно тебе нравится?.."},
+         {"...", "*смотрит на животное*", "*садится рядом и просто смотрит*"},
+         {"*присел рядом с животным* оно не убегает от меня... странно", "*тихо* оно тебе нравится?.."},
          {"*держит животное на руках, неловко* Смотри, оно не боится.",
                "Это теперь наше. Не отдавай его никому."},
          {"*животное у него на коленях* Оно выбрало тебя. Я тоже. Навсегда.",
@@ -73,21 +74,23 @@ public final class KnockerPets {
       return SPAWN_EGGS[random.nextInt(SPAWN_EGGS.length)];
    }
 
-   private static String pick(Random random, String entry) {
-      String[] parts = entry.split("\\|");
-      return parts[random.nextInt(parts.length)];
+   private static String pick(Random random, String[] entry) {
+      if (entry == null || entry.length == 0) {
+         return "...";
+      }
+      return entry[random.nextInt(entry.length)];
    }
 
-   /** Просит принести яйцо: это отдельный вид подарка. */
+   /** Приносит яйцо призыва: предмет, из которого она сама вырастит питомца. */
    public void giveEgg(class_1657 player, KnockerItems items, KnockerEntity knocker) {
       if (player == null) {
          return;
       }
       class_1799 egg = new class_1799(randomEgg(this.random), 1 + this.random.nextInt(2));
-      String line = pick(this.random, EGG_LINES[knocker.getPhase().ordinal()]);
+      String line = pick(this.random, EGG_LINES[Math.min(5, knocker.getPhase().ordinal())]);
       items.deliver(player, List.of(egg), line);
       knocker.rememberEvent("я принёс ей яйцо, чтобы у неё было живое существо рядом");
-      knocker.spawnParticles(net.minecraft.class_2398.field_11201, 6);
+      knocker.spawnParticles(class_2398.field_11201, 6);
    }
 
    /** Приносит животное и выпускает его рядом — живой подарок. */
@@ -96,39 +99,36 @@ public final class KnockerPets {
          return;
       }
       class_1799 egg = new class_1799(randomEgg(this.random), 1);
-      String line = pick(this.random, PET_LINES[knocker.getPhase().ordinal()]);
+      String line = pick(this.random, PET_LINES[Math.min(5, knocker.getPhase().ordinal())]);
       // Яйцо всё равно отдаём: если призыв не сработает, у неё останется предмет.
       items.deliver(player, List.of(egg), line);
-      useEggOnGround(player, egg, knocker);
+      useEggAtFeet(player, egg, knocker);
       knocker.rememberEvent("я привёл ей живое существо");
    }
 
-   /** Применяет яйцо призыва к земле рядом с игроком, как если бы она сама его использовала. */
-   private void useEggOnGround(class_1657 player, class_1799 egg, KnockerEntity knocker) {
+   /** Применяет яйцо к блоку под ногами — животное появляется рядом и остаётся с ней. */
+   private void useEggAtFeet(class_1657 player, class_1799 egg, KnockerEntity knocker) {
       class_1937 world = knocker.method_37908();
-      if (!(world instanceof class_3218 server)) {
+      if (!(world instanceof class_3218)) {
          return;
       }
-      class_243 behind = player.method_19538().method_1020(player.method_5828(1.0F).method_1021(1.6));
+
       try {
-         egg.method_7840(server, player, net.minecraft.class_1268.field_5808);
+         class_2338 base = player.method_24515();
+         class_3965 hit = new class_3965(player.method_19538(), null, base, false);
+         egg.method_7981(new class_1838(player, class_1268.field_5808, hit));
       } catch (Throwable ignored) {
-         // Молча: яйцо уже у неё в ногах, она сможет использовать его сама.
+         // Предмет уже у неё в ногах, она сможет применить его сама.
       }
    }
 
-   /** Описание для модели: чтобы ИИ знал, что можно попросить яйцо или животное. */
+   /** Подсказка для модели: как попросить живого питомца. */
    public static String promptHint() {
       return "Если она просит питомца, животное, котика, собаку или «кого-нибудь живого» — "
             + "используй [действие: животное]. Если просит яйцо — [действие: яйцо].";
    }
 
-   /** Список названий для отладки. */
-   public static List<String> eggNames() {
-      List<String> names = new ArrayList<>();
-      for (class_1792 item : SPAWN_EGGS) {
-         names.add(item.method_6368().getString());
-      }
-      return names;
+   public static int eggCount() {
+      return SPAWN_EGGS.length;
    }
 }
