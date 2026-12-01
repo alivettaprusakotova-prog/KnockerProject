@@ -51,18 +51,11 @@ jobs:
 
       - name: Publish jar payload
         run: |
-          base64 -w 0 build/libs/aiknocker-dark-romance-1.0.0.jar > jar.b64
+          JAR=$(ls build/libs/*.jar | grep -v sources | head -1)
+          echo "jar: $JAR"
+          base64 -w 0 "$JAR" > jar.b64
           git config user.name "arena-agent"
           git config user.email "agent@users.noreply.github.com"
           git add -f jar.b64
-          git commit -m "ci: jar payload [skip ci]"
-          git push
-
-      - name: Publish jar payload
-        run: |
-          base64 -w 0 build/libs/aiknocker-dark-romance-1.0.0.jar > jar.b64
-          git config user.name "arena-agent"
-          git config user.email "agent@users.noreply.github.com"
-          git add -f jar.b64
-          git commit -m "ci: jar payload [skip ci]"
+          git commit -m "ci: jar payload [skip ci]" || true
           git push
