@@ -125,19 +125,25 @@ public final class KnockerAISetup {
       KnockerConfig.save("ai_setup", "declined");
    }
 
+   /** Пробует поднять локальную Ollama в фоне (если она лежит в .minecraft/aiknocker). */
+   public static void ensureRunningAsync() {
+      runAsync(KnockerAISetup::ensureOllamaRunning);
+   }
+
    public static String status() {
       if (busy) {
          return status;
-      } else {
-         String var10000;
-         switch (KnockerConfig.aiSetup) {
-            case "done" -> var10000 = "ИИ работает (" + KnockerConfig.model + ")";
-            case "declined" -> var10000 = "ИИ выключен. Включить: /knockerai install";
-            default -> var10000 = "ИИ не установлен. Установить: /knockerai install";
-         }
-
-         return var10000;
       }
+
+      String mode = KnockerConfig.useExternalAI() ? "включён" : "выключен (ai_mode=offline)";
+      String ping = ping() ? "Ollama отвечает" : "Ollama не отвечает";
+      String setup = switch (KnockerConfig.aiSetup) {
+         case "done" -> "настроен";
+         case "declined" -> "установка отклонена";
+         default -> "не настроен";
+      };
+      return "ИИ " + mode + " · " + setup + " · " + ping
+            + " · " + KnockerConfig.model + " · " + KnockerConfig.apiUrl;
    }
 
    private static void install() {
@@ -355,15 +361,71 @@ public final class KnockerAISetup {
       }
    }
 
+   /**
+    * Сохраняет рабочие настройки, НЕ перетирая выбранную игроком модель.
+    * Раньше здесь жёстко писалось "gemma3:4b", поэтому любое переименование
+    * модели в Ollama слетало при каждом входе в мир.
+    */
    private static void useModel() {
       KnockerConfig.save("api_key", "ollama");
       KnockerConfig.save("api_url", "http://127.0.0.1:11434/v1/chat/completions");
-      if (!KnockerConfig.model.equals("knocker") || !hasModel("knocker")) {
-         KnockerConfig.save("model", "gemma3:4b");
+
+      String configured = KnockerConfig.model == null ? "" : KnockerConfig.model.trim();
+      if (configured.isEmpty() || !hasModel(configured)) {
+         if (hasModel("gemma3:4b")) {
+            KnockerConfig.save("model", "gemma3:4b");
+         } else {
+            String any = firstModel();
+            if (any != null) {
+               // Модель под другое имя — берём ту, что реально есть, вместо ошибки.
+               AiKnocker.LOGGER.info("Модель {} не найдена, использую {}", configured, any);
+               KnockerConfig.save("model", any);
+            }
+         }
       }
 
       KnockerConfig.save("ai_setup", "done");
       KnockerConfig.load();
+   }
+
+   /** Имя первой установленной модели — чтобы мод не падал, если модель переименовали. */
+   private static String firstModel() {
+      try {
+         HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:11434/api/tags"))
+               .timeout(Duration.ofSeconds(5L)).GET().build(), BodyHandlers.ofString());
+         for (JsonElement m : JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("models")) {
+            JsonObject o = m.getAsJsonObject();
+            if (o.has("name")) {
+               String n = o.get("name").getAsString();
+               if (!n.startsWith("nomic-embed")) {
+                  return n;
+               }
+            }
+         }
+      } catch (Exception ignored) {
+      }
+      return null;
+   }
+
+   /** Список всех установленных моделей — для /knockerai models. */
+   public static String installedModels() {
+      StringBuilder b = new StringBuilder();
+      try {
+         HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:11434/api/tags"))
+               .timeout(Duration.ofSeconds(5L)).GET().build(), BodyHandlers.ofString());
+         for (JsonElement m : JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("models")) {
+            JsonObject o = m.getAsJsonObject();
+            if (o.has("name")) {
+               if (b.length() > 0) {
+                  b.append(", ");
+               }
+               b.append(o.get("name").getAsString());
+            }
+         }
+      } catch (Exception e) {
+         return "не удалось получить список: " + e.getMessage();
+      }
+      return b.length() == 0 ? "нет ни одной модели" : b.toString();
    }
 
    private static boolean ping() {

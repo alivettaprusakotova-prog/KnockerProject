@@ -1,6 +1,7 @@
 package com.theneru.knocker.entity;
 
 import com.theneru.knocker.AiKnocker;
+import com.theneru.knocker.KnockerAISetup;
 import com.theneru.knocker.KnockerAdvancements;
 import com.theneru.knocker.KnockerConfig;
 import com.theneru.knocker.KnockerMemoryStore;
@@ -27,7 +28,16 @@ public class KnockerChat {
    private final KnockerMovement movement;
    private final Random random = new Random();
    private boolean waitingForAI = false;
+   /** Тик, когда был отправлен текущий запрос: страховка от зависшего ответа. */
+   private int aiStartedTick = -1;
+   /** Дедлайн ожидания: таймаут из конфига плюс минута запаса. */
+   private int watchdogTicks() {
+      return (KnockerConfig.aiTimeout + 60) * 20;
+   }
    private boolean pendingRude;
+   private int lastAiErrorTick = -100000;
+   private boolean aiReactionBusy;
+   private int lastAwayNoteTick = -100000;
    private final KnockerBrain brain;
    private int lastSpokeTick = -100000;
    private final Deque<Outgoing> queue = new ArrayDeque();
@@ -54,7 +64,17 @@ public class KnockerChat {
     * прямая просьба о подарке: она всегда исполняется мгновенно.
     */
    public void handlePlayerMessage(class_1657 player, String message) {
-      if (player == null || message == null || message.isBlank() || this.knocker.isAway()) {
+      if (player == null || message == null || message.isBlank()) {
+         return;
+      }
+
+      if (this.knocker.isAway()) {
+         // Раньше сообщение просто терялось, и выглядело так, будто Кнокер оглох.
+         if (this.knocker.tickCounter - this.lastAwayNoteTick > 600) {
+            this.lastAwayNoteTick = this.knocker.tickCounter;
+            player.method_7353(class_2561.method_43470(
+                  "§8[Кнокер] его нет рядом. Он вернётся, и тогда ты сможешь позвать его."), false);
+         }
          return;
       }
 
@@ -63,6 +83,7 @@ public class KnockerChat {
          return;
       }
 
+      this.knocker.getConsequences().onPlayerSpoke();
       KnockerAdvancements.grant(player, "first_contact");
       if (!KnockerBrain.isRudeText(message)) {
          this.knocker.getObserver().rememberQuote(message);
@@ -93,7 +114,14 @@ public class KnockerChat {
       }
 
       boolean wasGiftGiven = false;
-      if (KnockerItems.isGiftRequest(message)) {
+      if (KnockerItems.isPetRequest(message)) {
+         if (KnockerMessages.containsAny(norm, "яйц")) {
+            this.knocker.getPets().giveEgg(player, this.knocker.getItems(), this.knocker);
+         } else {
+            this.knocker.getPets().spawnPet(player, this.knocker.getItems(), this.knocker);
+         }
+         wasGiftGiven = true;
+      } else if (KnockerItems.isGiftRequest(message)) {
          wasGiftGiven = this.knocker.getItems().giftFromRequest(player, message);
       }
       final boolean giftGiven = wasGiftGiven;
@@ -111,6 +139,8 @@ public class KnockerChat {
 
       if (this.waitingForAI) {
          this.queuedMessage = message;
+         player.method_7353(class_2561.method_43470(
+               "§8он ещё отвечает на прошлое... это сообщение уйдёт сразу после."), true);
          return;
       }
 
@@ -120,10 +150,18 @@ public class KnockerChat {
       }
 
       this.waitingForAI = true;
+      this.aiStartedTick = this.knocker.tickCounter;
       player.method_7353(class_2561.method_43470("§8Кнокер печатает..."), true);
-      List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerMemoryStore.PROMPT_HISTORY));
-      KnockerAI.ask(this.knocker, player, message, snapshot)
-            .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
+      List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerConfig.promptHistory));
+      try {
+         KnockerAI.ask(this.knocker, player, message, snapshot)
+               .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
+      } catch (Throwable t) {
+         // Если ask() упал ещё до отправки запроса, флаг ожидания нельзя оставлять
+         // включённым: иначе мод замолкает навсегда и отвечает только скриптами.
+         this.waitingForAI = false;
+         this.onAiResult(player, message, null, t, giftGiven);
+      }
    }
 
    private String fixNameMixup(class_1657 player, String text) {
@@ -140,6 +178,7 @@ public class KnockerChat {
 
    private void onAiResult(class_1657 player, String message, String reply, Throwable error, boolean giftAlreadyGiven) {
       this.waitingForAI = false;
+      this.aiStartedTick = -1;
       if (this.knocker.method_31481() || player.method_31481()) {
          return;
       }
@@ -152,6 +191,8 @@ public class KnockerChat {
             srv.execute(() -> this.handlePlayerMessage(player, next));
          }
       }
+
+      player.method_7353(class_2561.method_43470(""), true);
 
       if (error == null && reply != null && !reply.isBlank()) {
          String[] parsed = KnockerAI.extractAction(reply);
@@ -171,11 +212,23 @@ public class KnockerChat {
          this.remember(player, message, text);
          this.doAiAction(parsed[1], parsed[2], player, giftAlreadyGiven);
       } else {
-         Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-         String why = cause == null ? "пустой ответ" : cause.getMessage();
-         AiKnocker.LOGGER.warn("Локальная модель не ответила: {}", why, cause);
-         if (KnockerConfig.debug) {
-            player.method_7353(class_2561.method_43470("§8[AI Knocker] ИИ: " + why), false);
+         Throwable cause = error;
+         while (cause != null && cause.getCause() != null) {
+            cause = cause.getCause();
+         }
+         String why = cause == null || cause.getMessage() == null ? "пустой ответ" : cause.getMessage();
+         AiKnocker.LOGGER.warn("Модель не ответила: {}", why, error);
+         // Ошибку ИИ показываем ВСЕГДА (не только при debug=true), иначе мод просто
+         // выглядит так, будто он отвечает скриптами. Не спамим чаще раза в 30 секунд.
+         int now = this.knocker.tickCounter;
+         if (now - this.lastAiErrorTick > 600) {
+            this.lastAiErrorTick = now;
+            player.method_7353(class_2561.method_43470("§c[AI Knocker] §7ИИ не ответил: §f" + why), false);
+            player.method_7353(class_2561.method_43470("§8Проверь: §7/knockerai test §8· запусти Ollama · §7/knockerai install"), false);
+            if (why.contains("не запущена")) {
+               // Ollama лежит рядом с игрой, но процесс не поднят — пробуем запустить сами.
+               KnockerAISetup.ensureRunningAsync();
+            }
          }
 
          String line = this.brain.ambient(this.knocker.getPhase());
@@ -224,7 +277,41 @@ public class KnockerChat {
       }
    }
 
-   private void doAiAction(String action, String giftName, class_1657 player, boolean giftAlreadyGiven) {
+   /** Публичный вход для модулей (подарки/прикосновения): запомнить обмен без дублей. */
+   public void rememberGiftLine(UUID id, String event, String reply) {
+      KnockerMemoryStore.addMessage(id, "user", "*" + event + "*");
+      KnockerMemoryStore.addMessage(id, "assistant", reply);
+   }
+
+   /** Оживить прикосновение через ИИ, если он включён. */
+   public void reactToTouchWithAi(class_1657 player, int touchCount) {
+      if (!KnockerConfig.useExternalAI() || this.aiReactionBusy) {
+         return;
+      }
+      this.aiReactionBusy = true;
+      KnockerAI.reactToTouch(this.knocker, player, touchCount).whenComplete((reply, error) -> {
+         MinecraftServer srv = player.method_5682();
+         if (srv == null) {
+            this.aiReactionBusy = false;
+            return;
+         }
+         srv.execute(() -> {
+            this.aiReactionBusy = false;
+            if (error != null || reply == null || reply.isBlank()) {
+               return;
+            }
+            String[] parsed = KnockerAI.extractAction(reply);
+            String text = KnockerAI.tidy(KnockerAI.keepRussian(parsed[0]));
+            if (text == null || text.isBlank()) {
+               return;
+            }
+            this.say(player, text);
+            this.doAiAction(parsed[1], parsed[2], player, false);
+         });
+      });
+   }
+
+   public void doAiAction(String action, String giftName, class_1657 player, boolean giftAlreadyGiven) {
       if (action == null || action.isBlank()) {
          return;
       }
@@ -240,6 +327,10 @@ public class KnockerChat {
          }
       } else if (action.startsWith("отой")) {
          this.movement.pauseFollow(player, 1200);
+      } else if (action.startsWith("яйц")) {
+         this.knocker.getPets().giveEgg(player, this.knocker.getItems(), this.knocker);
+      } else if (action.startsWith("животн") || action.startsWith("питом")) {
+         this.knocker.getPets().spawnPet(player, this.knocker.getItems(), this.knocker);
       } else if (action.startsWith("подар")) {
          if (!giftAlreadyGiven) {
             this.knocker.getItems().aiGift(player, giftName);
@@ -312,7 +403,48 @@ public class KnockerChat {
       // Редкие атмосферные реплики вместо частых скриптовых фраз из STATEMENT/FLIRT.
       this.say(player, this.brain.ambient(this.knocker.getPhase()));
    }
+   /**
+    * Если ответ модели потерялся (таймаут молчания, выключенный ПК, зависший HTTP),
+    * снимаем блокировку. Иначе флаг waitingForAI остаётся навсегда и мод замолкает.
+    */
+   private void checkAiWatchdog() {
+      int limit = this.watchdogTicks();
+      if (this.waitingForAI && this.aiStartedTick > 0
+            && this.knocker.tickCounter - this.aiStartedTick > limit) {
+         AiKnocker.LOGGER.warn("Ответ модели не пришёл за {} тиков — снимаю блокировку чата", limit);
+         this.waitingForAI = false;
+         this.aiStartedTick = -1;
+         String next = this.queuedMessage;
+         this.queuedMessage = null;
+         if (next != null) {
+            class_1657 target = this.knocker.getChosen(32.0F);
+            if (target != null) {
+               MinecraftServer srv = target.method_5682();
+               if (srv != null) {
+                  srv.execute(() -> this.handlePlayerMessage(target, next));
+               }
+            }
+         }
+      }
+   }
+
+   /** Аварийная кнопка: снять блокировку, если ИИ завис. */
+   public void resetAiWait() {
+      this.waitingForAI = false;
+      this.aiStartedTick = -1;
+      this.queuedMessage = null;
+   }
+
+   public String aiState() {
+      if (!this.waitingForAI) {
+         return "свободен";
+      }
+      int waited = this.knocker.tickCounter - this.aiStartedTick;
+      return "ждёт ответа " + Math.max(0, waited / 20) + " сек" + (this.queuedMessage != null ? " (есть очередь)" : "");
+   }
+
    public void tick() {
+      this.checkAiWatchdog();
       Outgoing next = (Outgoing)this.queue.peekFirst();
       if (next == null) {
          this.queueTimer = 0;

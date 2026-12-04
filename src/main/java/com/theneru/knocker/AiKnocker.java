@@ -3,6 +3,7 @@ package com.theneru.knocker;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.theneru.knocker.entity.KnockerAI;
 import com.theneru.knocker.entity.KnockerEntity;
 import com.theneru.knocker.net.KnockerActionPayload;
 import java.nio.file.Path;
@@ -235,7 +236,55 @@ public class AiKnocker implements ModInitializer {
             ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7Хорошо. Кнокер будет отвечать своими словами. Передумаешь — /knockerai install"), false);
             return 1;
          }))).then(class_2170.method_9247("status").executes((context) -> {
-            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status()), false);
+            class_3222 who = ((class_2168)context.getSource()).method_44023();
+            KnockerEntity kk = who == null ? null : findKnocker(who);
+            String state = kk == null ? "" : " §8· чат: " + kk.getChat().aiState();
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§7" + KnockerAISetup.status() + state), false);
+            return 1;
+         })).then(class_2170.method_9247("models").executes((context) -> {
+            class_2168 src = (class_2168)context.getSource();
+            String list = KnockerAISetup.installedModels();
+            src.method_9226(() -> class_2561.method_43470("§7Модели в Ollama: §f" + list), false);
+            src.method_9226(() -> class_2561.method_43470("§8Сейчас в моде: §f" + KnockerConfig.model
+                  + "§8 · сменить: §7/knockerai model имя"), false);
+            return 1;
+         })).then(class_2170.method_9247("model").then(class_2170.method_9244("name", StringArgumentType.word()).executes((context) -> {
+            String name = StringArgumentType.getString(context, "name");
+            KnockerConfig.save("model", name);
+            KnockerConfig.load();
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470(
+                  "§aМодель переключена на §f" + name + "§a. Проверь: §7/knockerai test"), false);
+            return 1;
+         }))).then(class_2170.method_9247("reset").executes((context) -> {
+            class_3222 player = ((class_2168)context.getSource()).method_44023();
+            KnockerEntity k = player == null ? null : findKnocker(player);
+            if (k != null) {
+               k.getChat().resetAiWait();
+            }
+            ((class_2168)context.getSource()).method_9226(() -> class_2561.method_43470("§aБлокировка чата снята. Напиши ему ещё раз."), false);
+            return 1;
+         })).then(class_2170.method_9247("test").executes((context) -> {
+            class_2168 src = (class_2168)context.getSource();
+            src.method_9226(() -> class_2561.method_43470("§7Проверяю ИИ: " + KnockerConfig.apiUrl + " · модель " + KnockerConfig.model), false);
+            KnockerAI.selfTest().whenComplete((answer, error) -> {
+               MinecraftServer srv = AiKnocker.server;
+               if (srv == null) {
+                  return;
+               }
+
+               srv.execute(() -> {
+                  if (error == null) {
+                     src.method_9226(() -> class_2561.method_43470("§a[AI Knocker] ИИ отвечает: §f" + answer), false);
+                  } else {
+                     Throwable cause = error;
+                     while (cause != null && cause.getCause() != null) {
+                        cause = cause.getCause();
+                     }
+                     String why = cause == null || cause.getMessage() == null ? String.valueOf(error) : cause.getMessage();
+                     src.method_9226(() -> class_2561.method_43470("§c[AI Knocker] ИИ не отвечает: §f" + why), false);
+                  }
+               });
+            });
             return 1;
          })));
          dispatcher.register((LiteralArgumentBuilder)((LiteralArgumentBuilder)class_2170.method_9247("knockerbug").executes((context) -> bugReport((class_2168)context.getSource(), ""))).then(class_2170.method_9244("text", StringArgumentType.greedyString()).executes((context) -> bugReport((class_2168)context.getSource(), StringArgumentType.getString(context, "text")))));

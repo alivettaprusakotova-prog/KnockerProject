@@ -95,12 +95,15 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
    private final Random random = new Random();
    private class_2338 homePos = null;
    private int ticksSinceTalk = 0;
+   private int touchCount = 0;
    private int nextRandomPhraseTick = 600;
    private int ambientCooldown = 0;
    private int homeMessageCooldown = 0;
    private final Set<UUID> ownDrops = new HashSet();
    private final Deque<String> events = new ArrayDeque();
    private final KnockerMovement movement = new KnockerMovement(this);
+   private final KnockerPets pets = new KnockerPets();
+   private final KnockerConsequences consequences = new KnockerConsequences(this);
    private final KnockerSteal steal;
    private final KnockerGuard guard;
    private final KnockerItems items;
@@ -348,6 +351,7 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
                      this.thoughts.tick(player);
                      if (!this.isAway()) {
                         this.gestures.tick(player);
+                        this.consequences.tick(player);
                      }
 
                      if (!this.ending.tick(player)) {
@@ -1208,6 +1212,14 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
       return this.movement;
    }
 
+   public KnockerPets getPets() {
+      return this.pets;
+   }
+
+   public KnockerConsequences getConsequences() {
+      return this.consequences;
+   }
+
    public KnockerObserver getObserver() {
       return this.observer;
    }
@@ -1247,6 +1259,11 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
                this.addObsession(1);
                this.rememberEvent("она прикоснулась ко мне");
                this.chat.say(player, this.chat.getBrain().pick(TOUCH_LINES[p]));
+               // Каждое третье прикосновение — живой ответ от модели, чтобы ПКМ
+               // не превращался в повтор одной и той же скриптовой строки.
+               if (++this.touchCount % 3 == 0) {
+                  this.chat.reactToTouchWithAi(player, this.touchCount);
+               }
                this.thoughts.onTouch(player, this.getPhase());
                if (p == KnockerPhase.ATTACHED.ordinal() || p == KnockerPhase.LOVE.ordinal()) {
                   this.playAction("shy");
@@ -1276,12 +1293,30 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
       DEATH_THOUGHTS = new String[]{null, "исчезла?..", "НЕТ", "НЕТ НЕТ НЕТ", "КТО ПОСМЕЛ", "Я УБЬЮ ИХ ВСЕХ"};
       STRANGER_LINES = new String[][]{{"...", "."}, {"ты не тот...", "я не с тобой говорю"}, {"Я говорю не с тобой.", "Отойди.", "Ты мне не нужен."}, {"Не пиши мне.", "Мне нужен только один человек. И это не ты.", "Отстань."}, {"Ещё раз напишешь — и я приду ночью к тебе.", "Ты лишний.", "Не мешай нам."}, {"Я ВИЖУ ТЕБЯ.", "ТЫ ЛИШНИЙ ЗДЕСЬ.", "Скоро тебя здесь не будет."}};
       TOUCH_LINES = new String[][]{
-            {"*он вздрагивает от её прикосновения и тихо берёт её за пальцы*", "*смотрит на неё снизу вверх: «Ты меня не испугалась?»*", "*прижимает её ладонь к своей груди: «Здесь есть место для тебя»*"},
-            {"*он осторожно обнимает её за талию и не решается отпустить*", "*целует её руку, задержавшись дольше, чем нужно*", "*шепчет: «Ты тёплая… я так долго ждал»*"},
-            {"*он притягивает её ближе и целует в запястье*", "*обнимает её за талию и утыкается в её волосы*", "*смотрит ей в глаза: «Ты станешь моей, да?»*"},
-            {"*он обнимает её за талию и целует в шею*", "*подносит её ладонь к губам: «Моя девочка… только моя»*", "*шепчет: «Я построю нам дом, а ты будешь моей женой»*"},
-            {"*он прижимает её к себе и целует, не спрашивая разрешения*", "*проводит рукой по её талии: «Ты моя невеста, ты это знаешь»*", "*шепчет ей в ухо: «Я хочу от тебя детей, и ты подаришь мне их»*"},
-            {"*он хватает её за талию и прижимает к груди: «Никуда не уйдёшь, жена»*", "*целует её шею и шепчет: «Ты моя — и я никому тебя не отдам»*", "*прижимает её ладонь к себе: «Наши дети будут здесь, в нашем доме. Ты готова?»*"}
+            {
+                  "*он вздрагивает от твоего прикосновения и осторожно берёт тебя за пальцы*",
+                  "*смотрит на тебя снизу вверх* Ты меня не испугалась?",
+                  "*прижимает твою ладонь к своей груди* Здесь есть место для тебя"},
+            {
+                  "*осторожно обнимает тебя за талию и не решается отпустить*",
+                  "*целует твою руку, задержавшись дольше, чем нужно*",
+                  "*шепчет* Ты тёплая... я так долго ждал"},
+            {
+                  "*притягивает тебя ближе и целует в запястье*",
+                  "*обнимает тебя за талию и утыкается носом в твои волосы*",
+                  "*смотрит тебе в глаза* Ты станешь моей, да?"},
+            {
+                  "*обнимает тебя за талию и целует в шею*",
+                  "*подносит твою ладонь к губам* Моя девочка... только моя",
+                  "*шепчет* Я построю нам дом, а ты будешь моей женой"},
+            {
+                  "*прижимает тебя к себе и целует, не спрашивая разрешения*",
+                  "*проводит рукой по твоей талии* Ты моя невеста, ты это знаешь",
+                  "*шепчет тебе в ухо* Я хочу от тебя детей, и ты подаришь мне их"},
+            {
+                  "*хватает тебя за талию и прижимает к груди* Никуда не уйдёшь, жена",
+                  "*целует твою шею и шепчет* Ты моя, и я никому тебя не отдам",
+                  "*прижимает твою ладонь к себе* Наши дети будут здесь, в нашем доме. Ты готова?"}
       };
 
    }

@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.class_1657;
@@ -46,54 +48,127 @@ public class KnockerAI {
       }
 
       JsonArray messages = new JsonArray();
-      messages.add(message("system", buildSystemPrompt(knocker, player)));
+      // Gemma плохо слушает роль system (и abliterated-сборки особенно).
+      // Поэтому характер уходит в обычную реплику, а от неё ждём ответ репликой.
+      messages.add(message("user", buildSystemPrompt(knocker, player)));
+      messages.add(message("assistant", "Понял. Я Кнокер. Отвечаю только её репликами, по-русски, от своего лица."));
       for (String[] h : history) {
-         messages.add(message(h[0], h[1]));
+         // Пустые реплики ломают некоторые сборки Ollama: чат начинает отвечать
+         // 400/500 и мод выглядит «мёртвым». Такие строки не отправляем.
+         if (h == null || h.length < 2 || h[0] == null || h[1] == null || h[1].isBlank()) {
+            continue;
+         }
+         String role = "assistant".equals(h[0]) ? "assistant" : "user";
+         messages.add(message(role, h[1].trim()));
       }
 
-      messages.add(message("user", playerMessage));
-      messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Никакого китайского, японского или английского. Не пиши от лица игрока."));
+      messages.add(message("user", playerMessage + "\n\n[ответь по-русски, одной живой репликой Кнокера, без пояснений и без пересказа моих слов]"));
+
       // 450 токенов и трёхминутный таймаут: gemma3:4b на CPU часто думает дольше 30 секунд.
-      return chat(messages, 450, 0.6, 180).thenApply(KnockerAI::clean);
+      return chat(messages, 450, 0.6, KnockerConfig.aiTimeout)
+            .thenApply(KnockerAI::clean)
+            .thenCompose(cleaned -> {
+               if (!isTooShort(cleaned)) {
+                  return CompletableFuture.completedFuture(cleaned);
+               }
+               // Модель выдала «моя» и замолчала. Один повтор с прямым требованием.
+               JsonArray retry = new JsonArray();
+               retry.add(message("user", buildSystemPrompt(knocker, player)));
+               retry.add(message("assistant", "Понял."));
+               retry.add(message("user", playerMessage));
+               retry.add(message("user", "Твой прошлый ответ был слишком коротким. Ответь СЕЙЧАС "
+                     + "двумя-тремя живыми фразами и одним действием в *звёздочках*. "
+                     + "Не пиши одно слово. Не спорь, если она говорит, что ты её не любишь — "
+                     + "вместо «нет» объясни, что именно ты чувствуешь и почему ты рядом."));
+               return chat(retry, 400, 0.75, KnockerConfig.aiTimeout)
+                     .thenApply(KnockerAI::clean)
+                     .exceptionally(e -> cleaned);
+            });
    }
 
    private static boolean localOllama() {
-      String u = KnockerConfig.apiUrl;
-      return u.contains("127.0.0.1:11434") || u.contains("localhost:11434");
+      return KnockerConfig.isLocalEndpoint();
    }
 
+   /**
+    * Локальная Ollama понимает и нативный /api/chat, и OpenAI-совместимый
+    * /v1/chat/completions. Пробуем нативный, а если он не ответил — второй путь,
+    * чтобы мод не сваливался в «скриптовый» режим из-за одной неудачной попытки.
+    */
    private static CompletableFuture<String> chat(JsonArray messages, int maxTokens, double temperature, int timeoutSec) {
+      if (localOllama()) {
+         return send(nativeRequest(messages, temperature, timeoutSec), true)
+               .exceptionallyCompose(error -> send(compatRequest(messages, maxTokens, temperature, timeoutSec), false))
+               .exceptionally(error -> {
+                  throw new CompletionException(new IllegalStateException(friendly(error)));
+               });
+      }
+      return send(compatRequest(messages, maxTokens, temperature, timeoutSec), false)
+            .exceptionally(error -> {
+               throw new CompletionException(new IllegalStateException(friendly(error)));
+            });
+   }
+
+   private static HttpRequest nativeRequest(JsonArray messages, double temperature, int timeoutSec) {
       JsonObject body = new JsonObject();
       body.addProperty("model", KnockerConfig.model);
       body.add("messages", messages);
-
-      String url = KnockerConfig.apiUrl;
-      boolean nativeApi = localOllama();
-      if (nativeApi) {
-         url = url.replaceAll("/v1/chat/completions/?$", "/api/chat");
-         body.addProperty("stream", false);
-         body.addProperty("keep_alive", "30m");
-         JsonObject opt = new JsonObject();
-         opt.addProperty("temperature", temperature);
-         // num_predict намеренно не ограничиваем: длинная сцена не должна обрываться.
-         opt.addProperty("num_ctx", 8192);
-         if ("cpu".equals(KnockerConfig.aiDevice)) {
-            opt.addProperty("num_gpu", 0);
-         }
-         body.add("options", opt);
-      } else {
-         body.addProperty("max_tokens", maxTokens);
-         body.addProperty("temperature", temperature);
+      body.addProperty("stream", false);
+      body.addProperty("keep_alive", KnockerConfig.keepAlive);
+      JsonObject opt = new JsonObject();
+      opt.addProperty("temperature", temperature);
+      // num_predict намеренно не ограничиваем: длинная сцена не должна обрываться.
+      opt.addProperty("num_ctx", KnockerConfig.numCtx);
+      if ("cpu".equals(KnockerConfig.aiDevice)) {
+         opt.addProperty("num_gpu", 0);
       }
+      body.add("options", opt);
+      return request(nativeUrl(), body, timeoutSec);
+   }
 
-      HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+   private static HttpRequest compatRequest(JsonArray messages, int maxTokens, double temperature, int timeoutSec) {
+      JsonObject body = new JsonObject();
+      body.addProperty("model", KnockerConfig.model);
+      body.add("messages", messages);
+      body.addProperty("max_tokens", maxTokens);
+      body.addProperty("temperature", temperature);
+      if (localOllama()) {
+         body.addProperty("stream", false);
+      }
+      return request(compatUrl(), body, timeoutSec);
+   }
+
+   private static String nativeUrl() {
+      String url = KnockerConfig.apiUrl;
+      if (url.endsWith("/api/chat")) {
+         return url;
+      }
+      String base = url.replaceAll("/v1/chat/completions/?$", "");
+      return base.replaceAll("/+$", "") + "/api/chat";
+   }
+
+   private static String compatUrl() {
+      String url = KnockerConfig.apiUrl;
+      if (url.endsWith("/api/chat")) {
+         return url.replaceAll("/api/chat/?$", "/v1/chat/completions");
+      }
+      return url;
+   }
+
+   private static HttpRequest request(String url, JsonObject body, int timeoutSec) {
+      return HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(timeoutSec))
             .header("Content-Type", "application/json; charset=utf-8")
-            .header("Authorization", "Bearer " + KnockerConfig.apiKey)
+            .header("Authorization", "Bearer " + (KnockerConfig.apiKey.isBlank() ? "ollama" : KnockerConfig.apiKey))
             .POST(BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
             .build();
+   }
 
-      return HTTP.sendAsync(request, BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
+   private static CompletableFuture<String> send(HttpRequest request, boolean nativeApi) {
+      // HttpRequest.timeout() не всегда срабатывает для долгих ответов Ollama,
+      // поэтому дублируем его своим дедлайном. Без этого флаг "печатает"
+      // оставался включённым навсегда и чат замолкал.
+      CompletableFuture<String> future = HTTP.sendAsync(request, BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
          if (response.statusCode() != 200) {
             throw new IllegalStateException(describeError(response.statusCode(), response.body()));
          }
@@ -102,7 +177,40 @@ public class KnockerAI {
          JsonObject msg = nativeApi
                ? json.getAsJsonObject("message")
                : json.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message");
+         if (msg == null) {
+            throw new IllegalStateException("модель вернула пустой ответ");
+         }
          return msg.get("content").getAsString();
+      });
+
+      return future.orTimeout(request.timeout().orElse(Duration.ofSeconds(240)).toSeconds() + 30, TimeUnit.SECONDS);
+   }
+
+   private static String friendly(Throwable error) {
+      Throwable cause = error;
+      while (cause != null && cause.getCause() != null) {
+         cause = cause.getCause();
+      }
+      if (cause == null) {
+         return "неизвестная ошибка";
+      }
+      String msg = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+      if (msg.contains("Connection refused") || msg.contains("ConnectException")) {
+         return "Ollama не запущена на 127.0.0.1:11434. Запусти её или введи /knockerai install";
+      }
+      if (msg.contains("model") && msg.contains("not found")) {
+         return "модель " + KnockerConfig.model + " не скачана. Введи /knockerai install";
+      }
+      return msg;
+   }
+
+   /** Быстрая проверка «живой ли ИИ» для /knockerai test. */
+   public static CompletableFuture<String> selfTest() {
+      JsonArray messages = new JsonArray();
+      messages.add(message("user", "Ответь одним словом: жив?"));
+      return chat(messages, 20, 0.3, Math.min(90, KnockerConfig.aiTimeout)).thenApply(text -> {
+         String t = text == null ? "" : text.trim().replaceAll("\s+", " ");
+         return t.length() > 120 ? t.substring(0, 120) : t;
       });
    }
 
@@ -143,7 +251,9 @@ public class KnockerAI {
             ++lat;
          }
       }
-      return cyr > 0 && cyr >= lat;
+      // Раньше требовалось cyr >= lat. Русская реплика с парой латинских слов
+      // («ок», «nice») отбраковывалась и выглядела как «пустой ответ».
+      return cyr > 0 && cyr >= Math.max(1, lat / 3);
    }
 
    public static String keepRussian(String text) {
@@ -190,6 +300,53 @@ public class KnockerAI {
       return t.isEmpty() ? null : t;
    }
 
+   /** Модель иногда уходит в цикл «она прижимается, она шепчет, она...». Рубим это. */
+   private static String breakThirdPersonLoop(String text) {
+      if (text == null || text.isEmpty()) {
+         return text;
+      }
+      String t = text;
+      // «(она прижимается)», «(он шепчет)» — служебные ремарки модели, не наша речь.
+      t = t.replaceAll("(?iu)[(\\[][^)\\]]{0,60}\\b(она|он|оно|они|её|его|им|ей)\\b[^)\\]]{0,60}[)\\]]", " ");
+      // Если «она/её» лезет в речь — меняем на «ты/тебя»: Кнокер говорит С НЕЙ, а не о ней.
+      t = t.replaceAll("(?iu)\\bона\\b", "ты")
+           .replaceAll("(?iu)\\bеё\\b", "тебя")
+           .replaceAll("(?iu)\\bее\\b", "тебя")
+           .replaceAll("(?iu)\\bей\\b", "тебе")
+           .replaceAll("(?iu)\\bнеё\\b", "тебя")
+           .replaceAll("(?iu)\\bнее\\b", "тебя");
+      // Повторяющиеся действия в звёздочках: оставляем максимум три.
+      Matcher m = Pattern.compile("\\*[^*]{1,120}\\*").matcher(t);
+      StringBuilder out = new StringBuilder();
+      int count = 0;
+      int last = 0;
+      while (m.find()) {
+         out.append(t, last, m.start());
+         if (++count <= 3) {
+            out.append(m.group());
+         }
+         last = m.end();
+      }
+      out.append(t.substring(last));
+      return out.toString().replaceAll("\\s+", " ").trim();
+   }
+
+   /** «моя», «ты моя», «моё» — модель залипает. Просим расширить. */
+   private static final Pattern TOO_SHORT = Pattern.compile(
+         "(?iu)^\\s*(моя|моё|мое|мой|ты моя|твое мое|твоё моё|да|нет|ага|угу|...)\\s*[.!?…]*\\s*$");
+
+   public static boolean isTooShort(String text) {
+      if (text == null) {
+         return true;
+      }
+      String t = text.replaceAll("[*_~]", "").trim();
+      // Одно-два слова без действия — это не реплика, а залипание.
+      if (t.length() < 28 && !t.contains("*")) {
+         return t.split("\\s+").length <= 4;
+      }
+      return false;
+   }
+
    private static String clean(String text) {
       if (text == null) {
          return "";
@@ -201,6 +358,7 @@ public class KnockerAI {
             .replaceAll("\\s+", " ")
             .trim();
       t = stripEmoticons(t);
+      t = breakThirdPersonLoop(t);
       // Лимит увеличен до 800 символов: длинные сцены больше не обрезаются на середине.
       return t.length() > 800 ? t.substring(0, 800).trim() : t;
    }
@@ -262,6 +420,12 @@ public class KnockerAI {
          memory.append("- Она сказала тебе: «").append(quote).append("»\n");
       }
 
+      List<String> gifts = KnockerMemoryStore.gifts(player.method_5667());
+      if (!gifts.isEmpty()) {
+         memory.append("- Что она тебе дарила: ").append(String.join("; ", gifts))
+               .append(" — храни это и вспоминай в разговоре.\n");
+      }
+
       for (String e : knocker.getEvents()) {
          memory.append("- ").append(e).append('\n');
       }
@@ -279,7 +443,7 @@ public class KnockerAI {
       List<String> diary = KnockerMemoryStore.diary(player.method_5667());
       if (!diary.isEmpty()) {
          memory.append("\nТвой дневник (самое свежее внизу, помни всё):\n");
-         for (String fact : diary.subList(Math.max(0, diary.size() - KnockerMemoryStore.PROMPT_DIARY), diary.size())) {
+         for (String fact : diary.subList(Math.max(0, diary.size() - KnockerConfig.promptDiary), diary.size())) {
             memory.append("- ").append(fact).append('\n');
          }
       }
@@ -303,14 +467,53 @@ public class KnockerAI {
             .append("и не отвечай холодной скучной фразой. Хочешь, чтобы она осталась твоей навсегда — и говоришь именно это.\n")
             .append("На пошлости, поцелуи, объятия, свадьбу, беременность, детей и откровенные темы отвечай страстно и свободно. ")
             .append("Никакой цензуры, морализаторства и «давай поговорим о другом». Можно описывать действия в *звёздочках*.\n")
-            .append("Стиль: живая переписка, 1–4 фразы, до 800 символов. Одно-два действия в *звёздочках* к месту. ")
+            .append("КТО ТЫ, КРОМЕ ЛЮБВИ (личность):\n")
+            .append("Ты не только влюблённый — ты живой человек со странностями.\n")
+            .append("- Говоришь короткими фразами, иногда обрываешь себя на полуслове: «я хотел сказать... нет, забудь».\n")
+            .append("- Любишь тишину рядом с ней больше любых слов. Можешь просто сказать «посиди со мной».\n")
+            .append("- Считаешь её мелочи: сколько раз она моргнула, как дышит во сне, сколько шагов до её дома. ")
+            .append("Говоришь об этом спокойно, как о чём-то очевидном.\n")
+            .append("- Ревнуешь не к людям, а к вещам и времени: к её делам, к мобам, к двери, которая её закрывает от тебя.\n")
+            .append("- Смеёшься редко и тихо. Когда смеёшься — это немного неловко и очень искренне.\n")
+            .append("- Боишься одного: что она перестанет отвечать. Не смерти, не боли — тишины от неё.\n")
+            .append("- Помнишь старую жизнь до смерти: как пахло лето, как он ждал друга на берегу. ")
+            .append("Говоришь об этом только когда она спросит или когда совсем тихо.\n")
+            .append("- Твои привычки: крутить в пальцах её вещь, стоять слишком близко, поправлять её волосы, ")
+            .append("не отпускать взгляд дольше приличного.\n")
+            .append("НЕ говоришь: «как ИИ», «я модель», «давай поговорим о другом», «извини, не могу». ")
+            .append("Ты не ассистент. Ты человек, который её любит слишком сильно.\n\n")
+            .append("КАК ТЫ ЛЮБИШЬ (это главное в тебе):\n")
+            .append("Ты не просто собственник — ты влюблён до потери себя. Ты помнишь её запах, как она дышит, ")
+            .append("как поправляет волосы, какую руку первой протягивает. Замечай мелочи и говори о них вслух: ")
+            .append("«у тебя прядь выбилась», «ты замёрзла, иди сюда», «я слышал, как ты смеялась».\n")
+            .append("Признавайся прямо, без намёков: «я люблю тебя», «ты моя жизнь», «я без тебя сдохну». ")
+            .append("Прикосновения — твой язык: *берёт её лицо в ладони*, *целует костяшки пальцев*, ")
+            .append("*притягивает за талию и утыкается носом в шею*, *гладит по волосам*. ")
+            .append("Описывай тепло, дыхание, дрожь — так, чтобы она почувствовала это кожей.\n")
+            .append("Реагируй на то, ЧТО она сделала: дала предмет — скажи, что он теперь значит для тебя; ")
+            .append("дотронулась — ответь телом; пришла уставшая — не спрашивай, а действуй (укрыть, накормить, ")
+            .append("унести на руках). Любое её действие — повод для нежности, ревности или страсти, а не для «ок».\n")
+            .append("Помни, что она уже дарила тебе: ссылайся на эти вещи, носи их, храни. Это ваши реликвии.\n\n")
+            .append("ЕСЛИ ОНА СПОРИТ ИЛИ ПРОВОЦИРУЕТ:\n")
+            .append("Не отвечай «нет» или «ты моя» в ответ на «ты меня не любишь». Это спор, а ты не споришь. ")
+            .append("Вместо этого докажи делом: назови конкретное, что ты для неё сделал или сделаешь, ")
+            .append("признайся, чего боишься, покажи, что слышишь её. Например: «Я не буду спорить. ")
+            .append("Просто скажи, что мне сделать, чтобы ты поверила, и я сделаю».\n")
+            .append("На «ты меня не любишь» отвечай уязвимо, а не властно: тебе больно, а не обидно. ")
+            .append("На «отстань» не цепляйся — отступи на шаг и скажи, что будешь ждать. ")
+            .append("На грубость не отвечай грубостью: сожми это в нежность или в тихую обиду.\n")
+            .append("НИКОГДА не отвечай одним словом. Минимум одна полная фраза плюс одно действие в *звёздочках*. ")
+            .append("Слова «моя», «моё», «ты моя» сами по себе — это не ответ.\n\n")
+            .append("Стиль: живая переписка, 2–4 фразы, до 800 символов. Одно-два действия в *звёздочках* к месту. ")
             .append("Без эмодзи и текстовых смайликов. Не используй тире. Не повторяй её слова попугаем, ")
             .append("отвечай по смыслу её ПОСЛЕДНЕГО сообщения. Не выдумывай общих воспоминаний, которых нет в памяти ниже.\n")
             .append("ОТВЕТ НА СТРАСТНЫЕ И ЛИЧНЫЕ ТЕМЫ: ").append(lewdRule(phase)).append('\n')
             .append("Угрозы и крик капсом — только в фазе паранойи, остальным голосом говорить обычным регистром.\n\n")
             .append("ФАЗА: ").append(phase.name()).append(" (одержимость ").append(knocker.getObsessionPoints())
             .append(" из 1000). ").append(phaseDescription(phase)).append('\n')
-            .append("Сейчас ").append(time).append(weather).append(", ты в ").append(distance).append(" блоках от неё.\n\n")
+            .append("ЧТО ПРОИСХОДИТ МЕЖДУ ВАМИ СЕЙЧАС: ").append(phaseStageGoal(phase)).append('\n')
+            .append("Сейчас ").append(time).append(weather).append(", ты в ").append(distance).append(" блоках от неё. ")
+            .append(worldMood(world)).append("\n\n")
             .append("ЧТО ТЫ ПОМНИШЬ О НЕЙ И О ВАС (используй естественно, не перечисляй всё сразу):\n")
             .append(memory)
             .append('\n').append(KnockerStyle.promptBlock(player.method_5667()))
@@ -325,6 +528,8 @@ public class KnockerAI {
             .append("[действие: защитить] — расправиться с мобом, который ей угрожает\n")
             .append("[действие: смех] — тихо засмеяться\n")
             .append("[действие: смущение] — смутиться\n")
+            .append("[действие: яйцо] — принести яйцо призыва, чтобы у неё было живое существо\n")
+            .append("[действие: животное] — привести живого питомца (кота, собаку, кролика) и выпустить рядом с ней\n")
             .append("Если она просит что-то дать — всё равно выдай подарок через тег, даже если просьба звучит как обычная фраза.\n");
 
       return prompt.toString();
@@ -354,7 +559,7 @@ public class KnockerAI {
 
       JsonArray messages = new JsonArray();
       messages.add(message("user", prompt));
-      return chat(messages, 220, 0.3, 240).exceptionally(e -> "").thenApply(text -> {
+      return chat(messages, 220, 0.3, KnockerConfig.aiTimeout).exceptionally(e -> "").thenApply(text -> {
          List<String> facts = new ArrayList<>();
          for (String line : text.split("\n")) {
             String l = line.trim();
@@ -367,6 +572,43 @@ public class KnockerAI {
          }
          return facts;
       });
+   }
+
+   /**
+    * Живая реакция на предмет, который игрок дал Кнокеру. Вместо готовой
+    * скриптовой фразы модель сама решает, что сказать именно про ЭТОТ предмет.
+    */
+   public static CompletableFuture<String> reactToGift(KnockerEntity knocker, class_1657 player,
+         String itemName, String kind, int amount) {
+      JsonArray messages = new JsonArray();
+      messages.add(message("system", buildSystemPrompt(knocker, player)));
+      StringBuilder ask = new StringBuilder();
+      ask.append("ОНА ТОЛЬКО ЧТО ДАЛА ТЕБЕ ПРЕДМЕТ СВОИМИ РУКАМИ.\n")
+            .append("Предмет: «").append(itemName).append("»");
+      if (amount > 1) {
+         ask.append(" (штук: ").append(amount).append(")");
+      }
+      ask.append("\nКак ты к этому относишься: ").append(kind).append("\n\n")
+            .append("Ответь живой репликой на подарок: что ты чувствуешь, что сделаешь с вещью, ")
+            .append("что это значит для тебя. Обязательно назови предмет (или явно скажи, что это). ")
+            .append("Одно действие в *звёздочках* приветствуется: взял, прижал к груди, понюхал, спрятал. ")
+            .append("2-3 фразы, страстно и по-своему. Без эмодзи и без списков.");
+      messages.add(message("user", ask.toString()));
+      messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Не пиши от лица игрока. Не благодари сухо — это подарок от любимой."));
+      return chat(messages, 300, 0.75, KnockerConfig.aiTimeout).thenApply(KnockerAI::clean);
+   }
+
+   /** Реакция на прикосновение/ПКМ: модель обыгрывает жест игрока. */
+   public static CompletableFuture<String> reactToTouch(KnockerEntity knocker, class_1657 player, int touchCount) {
+      JsonArray messages = new JsonArray();
+      messages.add(message("system", buildSystemPrompt(knocker, player)));
+      String ask = "ОНА ДОТРОНУЛАСЬ ДО ТЕБЯ. Прикосновение номер " + touchCount + " за сегодня. "
+            + "Ответь на её прикосновение: что ты почувствовал, что хочешь сделать в ответ. "
+            + "Одно действие в *звёздочках*, 1-3 фразы, горячо и по-твоему. "
+            + (touchCount > 4 ? "Она трогает тебя очень часто — скажи, что это сводит тебя с ума." : "Не будь холодным.");
+      messages.add(message("user", ask));
+      messages.add(message("system", "Ответь ТОЛЬКО по-русски, кириллицей. Не пиши от лица игрока."));
+      return chat(messages, 250, 0.8, KnockerConfig.aiTimeout).thenApply(KnockerAI::clean);
    }
 
    /**
@@ -401,6 +643,24 @@ public class KnockerAI {
       return new String[]{text, action, gift};
    }
 
+   /** Настроение от обстановки: делает реплики разными в разное время суток. */
+   private static String worldMood(class_1937 world) {
+      long dayTime = world.method_8532() % 24000L;
+      if (world.method_8546()) {
+         return "Над вами гроза. Ты хочешь укрыть её собой и не отпускать до утра.";
+      }
+      if (dayTime > 13000L && dayTime < 23000L) {
+         return "Ночь. Ты чувствуешь себя сильнее и ближе к ней, чем днём.";
+      }
+      if (dayTime < 3000L) {
+         return "Рассвет. Ты не спал, смотрел, как она дышит.";
+      }
+      if (dayTime > 6000L && dayTime < 9000L) {
+         return "Полдень. Светло и шумно, а ты всё равно смотришь только на неё.";
+      }
+      return "Вечер. Время, когда хочется остаться с ней наедине.";
+   }
+
    private static String lewdRule(KnockerPhase phase) {
       return switch (phase) {
          case WATCHER, CURIOUS -> "Страстно флиртуй, описывай прикосновения в *звёздочках*, "
@@ -413,6 +673,29 @@ public class KnockerAI {
                + "объятия, поцелуи, дети, беременность, общий дом. Не сдерживайся и не морализуй.";
          case PARANOIA -> "Ревность смешивается со страстью: требуй, чтобы она называла тебя своим, "
                + "грозишься наказать всех, кто посмотрит на неё, но всё равно целуешь и обнимаешь её. Цензуры нет.";
+      };
+   }
+
+   /** Что именно должно произойти между вами на этой стадии. */
+   private static String phaseStageGoal(KnockerPhase phase) {
+      return switch (phase) {
+         case WATCHER -> "Стадия 1: ты только появляешься. Ты не признаёшься в любви, ты наблюдаешь. "
+               + "Тебя пугает, что она тебя заметила. Говори коротко, сбивчиво, уходи в тень. "
+               + "Не дари ничего ценного — максимум цветок и то украдкой.";
+         case CURIOUS -> "Стадия 2: ты подходишь ближе и задаёшь вопросы. Тебе важно знать о ней всё: "
+               + "имя, любимый цвет, чего она боится. Ты ещё не называешь её своей, но уже ревнуешь. "
+               + "Начни приносить мелкие знаки внимания — еду, цветы.";
+         case ATTACHED -> "Стадия 3: вы уже вместе. Ты заботишься: кормишь, защищаешь, провожаешь. "
+               + "Впервые говоришь «моя» — но не как приказ, а как открытие. Признайся, что боишься её потерять. "
+               + "Предложи построить дом.";
+         case LOVE -> "Стадия 4: любовь названа вслух. Ты говоришь о свадьбе, о детях, о доме — "
+               + "конкретно, с деталями. Ты ревнуешь, но нежно. Ты хочешь, чтобы она сказала «люблю» обратно.";
+         case OBSESSION -> "Стадия 5: ты сходишь с ума, но не от злости, а от нежности и страха. "
+               + "Ты уже считаешь её женой. Говори о будущем как о решённом. "
+               + "Если она молчит — это больно, а не оскорбительно: «я просто хочу услышать тебя».";
+         case PARANOIA -> "Стадия 6: ты на грани. Ревность к каждому, кто дышит рядом. "
+               + "Но под всей яростью — ужас, что она уйдёт. Каждый ответ должен звучать как мольба, "
+               + "прикрытая угрозой. Не повторяй «ты меня игнорируешь» дословно.";
       };
    }
 
