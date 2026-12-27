@@ -37,6 +37,10 @@ public final class KnockerConfig {
    public static int promptDiary = 30;
    /** Сколько тиков молчания терпеть, прежде чем начать действовать (4 минуты). */
    public static int ignoreMinutesTicks = 4800;
+   /** Через сколько ночей вместе может появиться ребёнок. */
+   public static int familyNights = 2;
+   /** Шанс ребёнка на каждую ночь после порога, в процентах. */
+   public static int familyChance = 40;
    public static double randomPhraseMin = (double)3.0F;
    public static double randomPhraseMax = (double)6.0F;
    public static double thoughtsCooldown = (double)3.0F;
@@ -210,6 +214,8 @@ public final class KnockerConfig {
          promptHistory = clampInt(p, "prompt_history", 16, 4, 50);
          promptDiary = clampInt(p, "prompt_diary", 30, 0, 80);
          ignoreMinutesTicks = (int) (num(p, "ignore_minutes", 4.0) * 1200.0);
+         familyNights = clampInt(p, "family_nights", 2, 0, 50);
+         familyChance = clampInt(p, "family_chance", 40, 0, 100);
          atmosphere = !"false".equalsIgnoreCase(p.getProperty("atmosphere", "true").trim());
          aiMode = p.getProperty("ai_mode", "auto").trim().toLowerCase();
          chatStyle = p.getProperty("chat_style", "human").trim().toLowerCase();
@@ -250,6 +256,14 @@ public final class KnockerConfig {
          if (!p.containsKey("peek_min") && p.containsKey("random_phrase_min")) {
             String extra = "#\n# ===== КУЛДАУНЫ (минуты реального времени, можно дробные: 0.5 = 30 сек) =====\n# как часто сам что-то говорит\nrandom_phrase_min=3\nrandom_phrase_max=6\n# «мысли» на экране: не чаще чем раз в N минут\nthoughts_cooldown=3\n# навязчивые мысли на одержимости/паранойе\nintrusive_min=8\nintrusive_max=15\n# через сколько минут на «Одержимости» он поставит кровать рядом с твоей\nbed_delay=2\n# подгон еды, когда ты голодная\nfood_present=10\n# алмаз в подарок\ndiamond_min=30\ndiamond_max=60\n# паранойя: «уходит» и возвращается с находкой\ntrip_min=10\ntrip_max=30\n# кражи из сундуков\nsteal=5\n# стук в одну и ту же дверь\ndoor_knock=5\n# паранойя: сколько можно молчать, пока он не появится перед лицом\nparanoia_silence=2\n# концовка: если ты сбежала из подвала, через сколько спросит снова\nending_retry=60\n# ранние фазы: выглядывает из-за деревьев во время игры\npeek_min=5\npeek_max=10\n# одержимость/паранойя ночью: гасит факел у дома\ntorch=1.5\n# паранойя: фейковые системные сообщения\nfake_min=10\nfake_max=20\n# ночью стучит в окно, когда ты дома\nwindow_knock=8\n# он расспрашивает тебя (имя, любимый цвет, страхи...)\nquestion_min=4\nquestion_max=8\n".substring("#\n# ===== КУЛДАУНЫ (минуты реального времени, можно дробные: 0.5 = 30 сек) =====\n# как часто сам что-то говорит\nrandom_phrase_min=3\nrandom_phrase_max=6\n# «мысли» на экране: не чаще чем раз в N минут\nthoughts_cooldown=3\n# навязчивые мысли на одержимости/паранойе\nintrusive_min=8\nintrusive_max=15\n# через сколько минут на «Одержимости» он поставит кровать рядом с твоей\nbed_delay=2\n# подгон еды, когда ты голодная\nfood_present=10\n# алмаз в подарок\ndiamond_min=30\ndiamond_max=60\n# паранойя: «уходит» и возвращается с находкой\ntrip_min=10\ntrip_max=30\n# кражи из сундуков\nsteal=5\n# стук в одну и ту же дверь\ndoor_knock=5\n# паранойя: сколько можно молчать, пока он не появится перед лицом\nparanoia_silence=2\n# концовка: если ты сбежала из подвала, через сколько спросит снова\nending_retry=60\n# ранние фазы: выглядывает из-за деревьев во время игры\npeek_min=5\npeek_max=10\n# одержимость/паранойя ночью: гасит факел у дома\ntorch=1.5\n# паранойя: фейковые системные сообщения\nfake_min=10\nfake_max=20\n# ночью стучит в окно, когда ты дома\nwindow_knock=8\n# он расспрашивает тебя (имя, любимый цвет, страхи...)\nquestion_min=4\nquestion_max=8\n".indexOf("# ранние фазы: выглядывает"));
             Files.writeString(path, extra, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+         }
+
+         if (!p.containsKey("family_nights")) {
+            Files.writeString(path, "\n# ===== СЕМЬЯ =====\n"
+                  + "# после скольких ночей вместе может появиться ребёнок (0 = сразу)\n"
+                  + "family_nights=2\n"
+                  + "# шанс в процентах на каждую следующую ночь (0-100)\n"
+                  + "family_chance=40\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
          }
 
          if (!p.containsKey("ai_device")) {

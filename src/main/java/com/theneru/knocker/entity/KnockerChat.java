@@ -28,6 +28,8 @@ public class KnockerChat {
    private final KnockerMovement movement;
    private final Random random = new Random();
    private boolean waitingForAI = false;
+   /** Инструкция под текущую сцену (ночь, близость, утро после) или null. */
+   private String pendingScene = null;
    /** Тик, когда был отправлен текущий запрос: страховка от зависшего ответа. */
    private int aiStartedTick = -1;
    /** Дедлайн ожидания: таймаут из конфига плюс минута запаса. */
@@ -128,6 +130,26 @@ public class KnockerChat {
 
       this.brain.observe(message);
 
+      // Игры — это механика, а не болтовня: «прятки» должны реально начинать игру,
+      // а не сбрасывать её на «закрываю глаза» снова и снова.
+      String gameReply = this.knocker.getGames().handleChat(player, norm);
+      if (gameReply != null) {
+         this.remember(player, message, gameReply);
+         this.say(player, gameReply);
+         return;
+      }
+
+      // Ночь и близость. «Провели ночь» — это факт: считаем ночь и обновляем семью.
+      String scene = null;
+      if (this.knocker.getNights().isNightHappened(norm)) {
+         this.knocker.getNights().onNightHappened(player);
+         scene = this.knocker.getNights().afterScene(player);
+      } else if (this.knocker.getNights().isNightOffer(norm)) {
+         scene = this.knocker.getNights().offerScene(player);
+      } else if (this.knocker.getNights().isIntimate(norm)) {
+         scene = this.knocker.getNights().touchScene(player);
+      }
+
       if (!KnockerConfig.useExternalAI()) {
          String reply = this.brain.reply(player, this.knocker.getPhase(), message);
          this.pendingRude = KnockerBrain.isRudeText(message);
@@ -151,10 +173,11 @@ public class KnockerChat {
 
       this.waitingForAI = true;
       this.aiStartedTick = this.knocker.tickCounter;
+      this.pendingScene = scene;
       player.method_7353(class_2561.method_43470("§8Кнокер печатает..."), true);
       List<String[]> snapshot = new ArrayList<>(KnockerMemoryStore.recent(player.method_5667(), KnockerConfig.promptHistory));
       try {
-         KnockerAI.ask(this.knocker, player, message, snapshot)
+         KnockerAI.ask(this.knocker, player, message, snapshot, scene)
                .whenComplete((reply, error) -> server.execute(() -> this.onAiResult(player, message, reply, error, giftGiven)));
       } catch (Throwable t) {
          // Если ask() упал ещё до отправки запроса, флаг ожидания нельзя оставлять
@@ -179,6 +202,8 @@ public class KnockerChat {
    private void onAiResult(class_1657 player, String message, String reply, Throwable error, boolean giftAlreadyGiven) {
       this.waitingForAI = false;
       this.aiStartedTick = -1;
+      String scene = this.pendingScene;
+      this.pendingScene = null;
       if (this.knocker.method_31481() || player.method_31481()) {
          return;
       }
@@ -204,8 +229,11 @@ public class KnockerChat {
             text = this.fixNameMixup(player, text);
          }
 
-         if (text == null || text.isBlank()) {
-            text = this.brain.ambient(this.knocker.getPhase());
+         if (text == null || text.isBlank() || scene != null && KnockerAI.isRefusal(text)) {
+            // В сцене ночи/близости отказ или пустота — это провал. Не показываем
+            // игроку «...» и не оставляем её без ответа: говорим своей репликой.
+            String rescue = this.knocker.getNights().sceneFallback(player, scene);
+            text = rescue != null ? rescue : this.brain.ambient(this.knocker.getPhase());
          }
 
          this.say(player, text);
@@ -231,7 +259,8 @@ public class KnockerChat {
             }
          }
 
-         String line = this.brain.ambient(this.knocker.getPhase());
+         String rescueLine = this.knocker.getNights().sceneFallback(player, scene);
+         String line = rescueLine != null ? rescueLine : this.brain.ambient(this.knocker.getPhase());
          this.remember(player, message, line);
          this.say(player, line);
       }
@@ -433,6 +462,7 @@ public class KnockerChat {
       this.waitingForAI = false;
       this.aiStartedTick = -1;
       this.queuedMessage = null;
+      this.pendingScene = null;
    }
 
    public String aiState() {

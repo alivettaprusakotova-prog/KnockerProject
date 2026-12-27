@@ -104,6 +104,7 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
    private final KnockerMovement movement = new KnockerMovement(this);
    private final KnockerPets pets = new KnockerPets();
    private final KnockerConsequences consequences = new KnockerConsequences(this);
+   private final KnockerNights nights = new KnockerNights(this);
    private final KnockerSteal steal;
    private final KnockerGuard guard;
    private final KnockerItems items;
@@ -352,6 +353,7 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
                      if (!this.isAway()) {
                         this.gestures.tick(player);
                         this.consequences.tick(player);
+                        this.nights.tick(player);
                      }
 
                      if (!this.ending.tick(player)) {
@@ -1218,6 +1220,10 @@ public class KnockerEntity extends class_1314 implements GeoEntity {
 
    public KnockerConsequences getConsequences() {
       return this.consequences;
+   }
+
+   public KnockerNights getNights() {
+      return this.nights;
    }
 
    public KnockerObserver getObserver() {

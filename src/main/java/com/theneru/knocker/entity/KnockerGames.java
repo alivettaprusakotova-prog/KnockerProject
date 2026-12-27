@@ -57,6 +57,17 @@ public class KnockerGames {
       return this.game == KnockerGames.Game.HIDE_COUNT || this.game == KnockerGames.Game.HIDE_SEEK;
    }
 
+   /** Что мод говорит модели о текущей игре — чтобы ИИ её не ломал. */
+   public String stateLine() {
+      if (this.game == KnockerGames.Game.HIDE_COUNT) {
+         return "вы играете в прятки: ты закрыл глаза и считаешь, она прячется. Не начинай другие игры.";
+      }
+      if (this.game == KnockerGames.Game.HIDE_SEEK) {
+         return "вы играете в прятки: ты идёшь искать её. Не начинай другие игры.";
+      }
+      return null;
+   }
+
    private int now() {
       return this.knocker.tickCounter;
    }
@@ -78,6 +89,29 @@ public class KnockerGames {
 
    public String handleChat(class_1657 player, String norm) {
       int p = this.phase();
+      // Прятки уже идут: слово «прятки» больше НЕ перезапускает отсчёт.
+      // Раньше из-за этого игра сбрасывалась на «закрываю глаза» и он никогда не искал.
+      if (this.game == KnockerGames.Game.HIDE_COUNT || this.game == KnockerGames.Game.HIDE_SEEK) {
+         if (KnockerMessages.containsAny(norm, "стоп игра", "хватит играть", "не хочу играть", "закончим игру")) {
+            this.game = KnockerGames.Game.NONE;
+            return this.pick("ладно. поиграем потом", "как скажешь. но я всё равно найду тебя");
+         }
+         if (KnockerMessages.containsAny(norm, "сдаюсь", "нашёл меня", "нашел меня", "ты нашёл", "ты нашел",
+               "я здесь", "я тут", "выхожу")) {
+            this.game = KnockerGames.Game.NONE;
+            this.knocker.playAction("laugh");
+            return this.pick("сдалась?.. *находит тебя* вот ты где", "сама вышла. хе-хе. я и так знал где ты",
+                  "нашёл. Ты никогда не прячешься от меня по-настоящему");
+         }
+         if (KnockerMessages.containsAny(norm, "прятки", "играем", "играть")) {
+            return this.game == KnockerGames.Game.HIDE_COUNT
+                  ? "ещё считаю. Прячься"
+                  : "я ищу. Не подсказывай мне";
+         }
+         // Любая другая болтовня уходит ИИ: игра при этом продолжается.
+         return null;
+      }
+
       switch (this.game.ordinal()) {
          case 3:
             return this.rpsMove(norm);
@@ -114,8 +148,12 @@ public class KnockerGames {
       } else if (KnockerMessages.containsAny(norm, "стоп игра", "хватит играть", "не хочу играть", "закончим игру") && this.game != KnockerGames.Game.NONE) {
          this.game = KnockerGames.Game.NONE;
          return this.pick("ладно... поиграем потом", "уже? ну ладно");
+      } else if (p < KnockerPhase.CURIOUS.ordinal() && KnockerMessages.containsAny(norm, "прятки", "в прятки", "прятаться")) {
+         // В прятки можно играть с самого начала: это единственная «безобидная»
+         // игра, которую он позволяет себе даже в фазе наблюдателя.
+         return this.startHide(player);
       } else if (p < KnockerPhase.CURIOUS.ordinal()) {
-         return KnockerMessages.containsAny(norm, "прятки", "поиграем", "сыграем", "давай играть") ? "...игры?.. потом. может быть" : null;
+         return KnockerMessages.containsAny(norm, "поиграем", "сыграем", "давай играть") ? "...игры?.. потом. может быть" : null;
       } else if (KnockerMessages.containsAny(norm, "прятки", "в прятки", "прятаться")) {
          return this.startHide(player);
       } else if (KnockerMessages.containsAny(norm, "камень ножницы", "камень-ножницы", "кнб", "цу е фа", "цуефа")) {

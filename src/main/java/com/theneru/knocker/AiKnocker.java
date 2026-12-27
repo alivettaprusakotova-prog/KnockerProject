@@ -287,6 +287,17 @@ public class AiKnocker implements ModInitializer {
             });
             return 1;
          })));
+         dispatcher.register((LiteralArgumentBuilder) class_2170.method_9247("knockerfamily").executes((context) -> {
+            class_2168 src = (class_2168)context.getSource();
+            class_3222 player = src.method_44023();
+            KnockerEntity kk = player == null ? null : findKnocker(player);
+            if (kk == null) {
+               src.method_9226(() -> class_2561.method_43470("§7Кнокер сейчас не рядом. Позови его: §f/spawnknocker"), false);
+               return 0;
+            }
+            src.method_9226(() -> class_2561.method_43470(kk.getNights().status(player)), false);
+            return 1;
+         }));
          dispatcher.register((LiteralArgumentBuilder)((LiteralArgumentBuilder)class_2170.method_9247("knockerbug").executes((context) -> bugReport((class_2168)context.getSource(), ""))).then(class_2170.method_9244("text", StringArgumentType.greedyString()).executes((context) -> bugReport((class_2168)context.getSource(), StringArgumentType.getString(context, "text")))));
          dispatcher.register((LiteralArgumentBuilder)((LiteralArgumentBuilder)class_2170.method_9247("knockerreload").requires((src) -> src.method_9259(2))).executes((context) -> {
             KnockerConfig.load();
