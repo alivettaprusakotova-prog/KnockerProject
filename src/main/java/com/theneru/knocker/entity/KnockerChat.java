@@ -229,9 +229,9 @@ public class KnockerChat {
             text = this.fixNameMixup(player, text);
          }
 
-         if (text == null || text.isBlank() || scene != null && KnockerAI.isRefusal(text)) {
-            // В сцене ночи/близости отказ или пустота — это провал. Не показываем
-            // игроку «...» и не оставляем её без ответа: говорим своей репликой.
+         if (text == null || text.isBlank() || KnockerAI.isRefusal(text)) {
+            // Отказ, пустота или выход из роли — это провал. Не показываем игроку
+            // «...» и не оставляем её без ответа: говорим своей репликой.
             String rescue = this.knocker.getNights().sceneFallback(player, scene);
             text = rescue != null ? rescue : this.brain.ambient(this.knocker.getPhase());
          }
