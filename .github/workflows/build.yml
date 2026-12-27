@@ -42,17 +42,6 @@ jobs:
           git commit -m "ci: save failed build log [skip ci]" || true
           git push
 
-      - name: Publish jar payload
-        run: |
-          JAR=$(ls build/libs/*.jar | grep -v sources | head -1)
-          echo "jar: $JAR"
-          base64 -w 0 "$JAR" > jar.b64
-          git config user.name "arena-agent"
-          git config user.email "agent@users.noreply.github.com"
-          git add -f jar.b64
-          git commit -m "ci: jar payload [skip ci]" || true
-          git push
-
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
